@@ -6,7 +6,13 @@ import com.example.actions.AndroidDeviceActions
 import com.example.actions.DeviceActionResult
 import com.example.audio.ArushiAudioEngine
 import com.example.audio.PipelineLogger
+import com.example.audio.RealtimeVoiceGate
+import com.example.audio.VoiceGateDecision
+import com.example.audio.VoiceGateMode
+import com.example.audio.VoiceGateSnapshot
+import com.example.audio.VoiceProfile
 import com.example.data.ApiKeyRepository
+import com.example.data.VoiceProfileRepository
 import com.example.data.memory.ArushiMemoryRepository
 import com.example.media.ArushiAttachment
 import com.example.media.AttachmentKind
@@ -72,6 +78,7 @@ class ArushiLiveManager(
     private val deviceActions: AndroidDeviceActions,
     private val apiKeyRepository: ApiKeyRepository,
     private val memoryRepository: ArushiMemoryRepository,
+    private val voiceProfileRepository: VoiceProfileRepository,
     private val logger: PipelineLogger
 ) {
     companion object {
@@ -90,6 +97,8 @@ class ArushiLiveManager(
             When the user shares a screenshot, photo, image, or PDF document pages with you, inspect every visual detail, text, numbers, tables, errors, or layout thoroughly and explain clearly what it is and what everything inside means, then invite follow-up questions.
             LIVE CAMERA VISION:
             - When the user turns on the live camera, you receive real-time camera video frames. Describe and respond accurately to whatever you currently see (the user's face/outfit/expression, objects they hold up, text, rooms, or surroundings) in a lively conversational voice.
+            SPEAKER FOCUS & CROWD SHIELD:
+            - The app filters background crowds locally so only the verified owner's voice reaches you. Respond immediately and exclusively to the primary speaker without waiting.
             MEMORY & CONTINUITY:
             - Call saveMemory(key, category, value) whenever the user shares their name, city, job, preferences, plans/reminders, or asks you to remember anything ("yaad rakhna").
             - You receive persistent user memories and recent conversation history at the start of every session—use them naturally so you always remember their name and exactly where the previous conversation left off.
@@ -114,6 +123,11 @@ class ArushiLiveManager(
     private val userTurnBuffer = StringBuilder()
     @Volatile
     private var arushiIsReplying = false
+    @Volatile
+    private var activeVoiceGate: RealtimeVoiceGate? = null
+    @Volatile
+    private var lastKnownVoiceProfile: VoiceProfile? = null
+    private var blockedLogCounter = 0
 
     private val _requiresApiKey = MutableStateFlow(false)
     val requiresApiKey: StateFlow<Boolean> = _requiresApiKey.asStateFlow()
@@ -132,6 +146,9 @@ class ArushiLiveManager(
 
     private val _lastAction = MutableStateFlow<DeviceActionResult?>(null)
     val lastAction: StateFlow<DeviceActionResult?> = _lastAction.asStateFlow()
+
+    private val _voiceGateState = MutableStateFlow(VoiceGateSnapshot())
+    val voiceGateState: StateFlow<VoiceGateSnapshot> = _voiceGateState.asStateFlow()
 
     private val toolDeclarations = listOf(
         FunctionDeclaration(
@@ -236,6 +253,27 @@ class ArushiLiveManager(
         _assistantState.value = AssistantState.CONNECTING
         userTurnBuffer.clear()
         arushiIsReplying = false
+        blockedLogCounter = 0
+
+        val voiceProfile = voiceProfileRepository.getVoiceProfile()
+        lastKnownVoiceProfile = voiceProfile
+        if (voiceProfile != null && voiceProfile.enabled) {
+            val gate = RealtimeVoiceGate(voiceProfile)
+            activeVoiceGate = gate
+            _voiceGateState.value = gate.initialSnapshot()
+            logger.log(
+                "VOICE_LOCK",
+                "Crowd Shield active (strictness=${voiceProfile.strictness.name}, requireConfirm=${voiceProfile.requireStartConfirmation})"
+            )
+        } else {
+            activeVoiceGate = null
+            _voiceGateState.value = VoiceGateSnapshot(
+                hasProfile = voiceProfile != null,
+                lockEnabled = false,
+                mode = VoiceGateMode.UNPROTECTED
+            )
+        }
+
         memoryRepository.startNewSession()
         val hydratedPrompt = memoryRepository.buildDynamicSystemPrompt(ARUSHI_SYSTEM_PROMPT_TEXT)
 
@@ -365,14 +403,93 @@ class ArushiLiveManager(
         startStreamingMicrophoneToDirectClient(client)
     }
 
+    fun updateActiveVoiceProfile(profile: VoiceProfile?) {
+        lastKnownVoiceProfile = profile
+        if (profile != null && profile.enabled) {
+            val gate = RealtimeVoiceGate(profile)
+            activeVoiceGate = if (sessionActive) gate else null
+            _voiceGateState.value = gate.initialSnapshot()
+        } else {
+            activeVoiceGate = null
+            _voiceGateState.value = VoiceGateSnapshot(
+                hasProfile = profile != null,
+                lockEnabled = false,
+                mode = VoiceGateMode.UNPROTECTED
+            )
+        }
+    }
+
+    private suspend fun processAndForwardMicChunk(
+        pcmBytes: ByteArray,
+        chunkIndex: Long,
+        sendPcm: suspend (ByteArray) -> Boolean
+    ): Boolean {
+        val gate = activeVoiceGate
+        if (gate == null) {
+            val ok = sendPcm(pcmBytes)
+            if (ok && (chunkIndex == 0L || chunkIndex % 40L == 0L)) {
+                logger.log("LIVE_TX", "User audio chunk #$chunkIndex sent (${pcmBytes.size}B, audio/pcm;rate=16000)")
+            }
+            return ok
+        }
+
+        val arushiSpeaking = _assistantState.value == AssistantState.SPEAKING
+        val (decision, snapshot) = gate.processChunk(pcmBytes, arushiSpeaking)
+        _voiceGateState.value = snapshot
+
+        return when (decision) {
+            is VoiceGateDecision.ForwardAudio -> {
+                if (decision.justConfirmedOwner) {
+                    logger.log(
+                        "VOICE_LOCK",
+                        "Owner voice CONFIRMED (score=${"%.2f".format(snapshot.lastScore)}) -> streaming unlocked"
+                    )
+                }
+                var allOk = true
+                for (chunk in decision.chunks) {
+                    if (!sendPcm(chunk)) allOk = false
+                }
+                if (allOk && (chunkIndex == 0L || chunkIndex % 40L == 0L)) {
+                    logger.log(
+                        "LIVE_TX",
+                        "Verified owner audio forwarded (score=${"%.2f".format(snapshot.lastScore)}, chunks=${decision.chunks.size})"
+                    )
+                }
+                allOk
+            }
+            is VoiceGateDecision.FlushTurnSilence -> {
+                logger.log(
+                    "VOICE_LOCK",
+                    "Owner finished / crowd blocked -> flushing ${decision.silenceChunks.size * 100}ms clean silence for instant reply"
+                )
+                var allOk = true
+                for (silence in decision.silenceChunks) {
+                    if (!sendPcm(silence)) allOk = false
+                }
+                allOk
+            }
+            VoiceGateDecision.DropChunk -> {
+                if (snapshot.mode == VoiceGateMode.BLOCKED_OTHER_SPEAKER) {
+                    if (blockedLogCounter % 12 == 0) {
+                        logger.log(
+                            "VOICE_LOCK",
+                            "Blocked other voice/crowd chatter (score=${"%.2f".format(snapshot.lastScore)})"
+                        )
+                    }
+                    blockedLogCounter++
+                }
+                true
+            }
+        }
+    }
+
     private fun startStreamingMicrophoneToDirectClient(client: DirectGeminiLiveClient) {
         var sentCount = 0L
         audioEngine.startMicrophoneCapture { pcmBytes ->
             if (!sessionActive) return@startMicrophoneCapture
             try {
-                val ok = client.sendAudioPcm16k(pcmBytes)
-                if (ok && (sentCount == 0L || sentCount % 40L == 0L)) {
-                    logger.log("LIVE_TX", "User audio chunk #$sentCount sent (${pcmBytes.size}B, audio/pcm;rate=16000)")
+                processAndForwardMicChunk(pcmBytes, sentCount) { chunk ->
+                    client.sendAudioPcm16k(chunk)
                 }
                 sentCount++
             } catch (e: CancellationException) {
@@ -428,9 +545,9 @@ class ArushiLiveManager(
         audioEngine.startMicrophoneCapture { pcmBytes ->
             if (!sessionActive) return@startMicrophoneCapture
             try {
-                session.sendAudioRealtime(InlineData(pcmBytes, "audio/pcm;rate=16000"))
-                if (sentCount == 0L || sentCount % 40L == 0L) {
-                    logger.log("LIVE_TX", "User audio chunk #$sentCount sent (${pcmBytes.size}B, audio/pcm;rate=16000)")
+                processAndForwardMicChunk(pcmBytes, sentCount) { chunk ->
+                    session.sendAudioRealtime(InlineData(chunk, "audio/pcm;rate=16000"))
+                    true
                 }
                 sentCount++
             } catch (e: CancellationException) {
@@ -826,6 +943,13 @@ class ArushiLiveManager(
     private suspend fun stopSessionInternal(nextState: AssistantState) {
         sessionActive = false
         arushiIsReplying = false
+        activeVoiceGate = null
+        val profile = lastKnownVoiceProfile
+        _voiceGateState.value = VoiceGateSnapshot(
+            hasProfile = profile != null,
+            lockEnabled = profile?.enabled == true,
+            mode = if (profile?.enabled == true) VoiceGateMode.AWAITING_CONFIRMATION else VoiceGateMode.UNPROTECTED
+        )
         userTurnBuffer.clear()
         memoryRepository.finalizeCurrentTurn()
         ArushiVoiceForegroundService.stop(context)
@@ -855,6 +979,7 @@ class ArushiLiveManager(
     fun release() {
         sessionActive = false
         arushiIsReplying = false
+        activeVoiceGate = null
         userTurnBuffer.clear()
         memoryRepository.finalizeCurrentTurn()
         ArushiVoiceForegroundService.onStopRequested = null

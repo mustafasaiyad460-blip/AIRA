@@ -13,9 +13,15 @@ import androidx.lifecycle.viewModelScope
 import com.example.actions.AndroidDeviceActions
 import com.example.actions.DeviceActionResult
 import com.example.audio.ArushiAudioEngine
+import com.example.audio.FrameFeatures
 import com.example.audio.PipelineLogEntry
 import com.example.audio.PipelineLogger
+import com.example.audio.VoiceGateSnapshot
+import com.example.audio.VoiceLockStrictness
+import com.example.audio.VoiceProfile
+import com.example.audio.VoiceprintEngine
 import com.example.data.ApiKeyRepository
+import com.example.data.VoiceProfileRepository
 import com.example.data.memory.ArushiMemoryRepository
 import com.example.data.memory.ConversationMessageEntity
 import com.example.data.memory.MemoryFactEntity
@@ -25,6 +31,7 @@ import com.example.live.LiveTranscriptSnapshot
 import com.example.media.ArushiAttachment
 import com.example.media.DocumentAttachmentProcessor
 import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,11 +39,24 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class VoiceEnrollmentUiState(
+    val currentStep: Int = 0,
+    val totalSteps: Int = 3,
+    val isRecordingStep: Boolean = false,
+    val stepProgress: Float = 0f,
+    val completedSteps: Int = 0,
+    val isTestingVoice: Boolean = false,
+    val liveTestMatched: Boolean? = null,
+    val liveTestScore: Float = 0f,
+    val statusMessage: String? = null
+)
+
 class ArushiViewModel(application: Application) : AndroidViewModel(application) {
     private val logger = PipelineLogger()
     private val audioEngine = ArushiAudioEngine(application, logger)
     private val apiKeyRepository = ApiKeyRepository(application)
     private val memoryRepository = ArushiMemoryRepository(application)
+    private val voiceProfileRepository = VoiceProfileRepository(application)
 
     private val _needsContactsPrompt = MutableStateFlow(false)
     val needsContactsPrompt: StateFlow<Boolean> = _needsContactsPrompt.asStateFlow()
@@ -55,6 +75,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         deviceActions = deviceActions,
         apiKeyRepository = apiKeyRepository,
         memoryRepository = memoryRepository,
+        voiceProfileRepository = voiceProfileRepository,
         logger = logger
     )
 
@@ -63,9 +84,23 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     val errorMessage: StateFlow<String?> = liveManager.errorMessage
     val transcript: StateFlow<LiveTranscriptSnapshot> = liveManager.transcript
     val lastAction: StateFlow<DeviceActionResult?> = liveManager.lastAction
+    val voiceGateState: StateFlow<VoiceGateSnapshot> = liveManager.voiceGateState
     val micLevel: StateFlow<Float> = audioEngine.micLevel
     val speakerLevel: StateFlow<Float> = audioEngine.speakerLevel
     val pipelineLogs: StateFlow<List<PipelineLogEntry>> = logger.logs
+
+    val voiceProfile: StateFlow<VoiceProfile?> =
+        voiceProfileRepository.voiceProfileFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = null
+        )
+
+    private val _voiceEnrollmentState = MutableStateFlow(VoiceEnrollmentUiState())
+    val voiceEnrollmentState: StateFlow<VoiceEnrollmentUiState> = _voiceEnrollmentState.asStateFlow()
+
+    private val enrollmentFrames = mutableListOf<FrameFeatures>()
+    private var voiceCaptureTimeoutJob: kotlinx.coroutines.Job? = null
 
     val conversationHistory: StateFlow<List<ConversationMessageEntity>> =
         memoryRepository.recentMessagesFlow.stateIn(
@@ -122,6 +157,11 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     val hasFirebaseConfig: Boolean = FirebaseApp.getApps(application).isNotEmpty()
 
     init {
+        viewModelScope.launch {
+            voiceProfileRepository.voiceProfileFlow.collect { profile ->
+                liveManager.updateActiveVoiceProfile(profile)
+            }
+        }
         viewModelScope.launch {
             apiKeyRepository.apiKeyFlow.collect { key ->
                 _savedApiKey.value = key
@@ -439,6 +479,224 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             memoryRepository.clearAllMemoryAndHistory()
             logger.log("MEMORY", "Cleared saved conversation history and facts")
+        }
+    }
+
+    fun startVoiceEnrollmentRecording() {
+        refreshPermissions()
+        if (!_hasMicPermission.value) {
+            _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
+                statusMessage = "Please allow Microphone permission first."
+            )
+            return
+        }
+        viewModelScope.launch {
+            if (assistantState.value != AssistantState.IDLE && assistantState.value != AssistantState.ERROR) {
+                liveManager.stopSession()
+                delay(150)
+            }
+            stopVoiceIdCaptureOnly()
+
+            val step = _voiceEnrollmentState.value.currentStep
+            if (step == 0) {
+                enrollmentFrames.clear()
+            }
+
+            val stepFrames = mutableListOf<FrameFeatures>()
+            var stepFinished = false
+            val requiredFramesPerStep = 40 // ~0.5s of clean voiced vowels per sample
+            _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
+                isRecordingStep = true,
+                isTestingVoice = false,
+                stepProgress = 0f,
+                statusMessage = "Speak the phrase clearly…"
+            )
+
+            audioEngine.startMicrophoneCapture { pcmBytes ->
+                if (!_voiceEnrollmentState.value.isRecordingStep) return@startMicrophoneCapture
+                val extracted = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.008f)
+                if (extracted.isNotEmpty()) {
+                    var completedSnapshot: List<FrameFeatures>? = null
+                    synchronized(stepFrames) {
+                        if (stepFinished) return@startMicrophoneCapture
+                        stepFrames.addAll(extracted)
+                        val progress = (stepFrames.size.toFloat() / requiredFramesPerStep.toFloat()).coerceIn(0f, 1f)
+                        _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(stepProgress = progress)
+                        if (stepFrames.size >= requiredFramesPerStep) {
+                            stepFinished = true
+                            completedSnapshot = stepFrames.toList()
+                        }
+                    }
+                    completedSnapshot?.let { finishEnrollmentStep(it) }
+                }
+            }
+
+            voiceCaptureTimeoutJob?.cancel()
+            voiceCaptureTimeoutJob = viewModelScope.launch {
+                delay(6_500)
+                var timedOutSnapshot: List<FrameFeatures>? = null
+                var insufficient = false
+                synchronized(stepFrames) {
+                    if (!stepFinished && _voiceEnrollmentState.value.isRecordingStep) {
+                        stepFinished = true
+                        if (stepFrames.size >= 16) {
+                            timedOutSnapshot = stepFrames.toList()
+                        } else {
+                            insufficient = true
+                        }
+                    }
+                }
+                if (timedOutSnapshot != null) {
+                    finishEnrollmentStep(timedOutSnapshot!!)
+                } else if (insufficient) {
+                    audioEngine.stopMicrophoneCapture()
+                    _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
+                        isRecordingStep = false,
+                        stepProgress = 0f,
+                        statusMessage = "Voice was too quiet or short. Hold phone closer and try again."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun finishEnrollmentStep(capturedStepFrames: List<FrameFeatures>) {
+        voiceCaptureTimeoutJob?.cancel()
+        audioEngine.stopMicrophoneCapture()
+        synchronized(enrollmentFrames) {
+            enrollmentFrames.addAll(capturedStepFrames)
+        }
+        val state = _voiceEnrollmentState.value
+        val nextCompleted = state.completedSteps + 1
+        if (nextCompleted >= state.totalSteps) {
+            val profile = synchronized(enrollmentFrames) {
+                VoiceprintEngine.buildProfile(enrollmentFrames.toList())
+            }
+            if (profile != null) {
+                viewModelScope.launch {
+                    voiceProfileRepository.saveVoiceProfile(profile)
+                    liveManager.updateActiveVoiceProfile(profile)
+                    logger.log("VOICE_ID", "Saved owner voiceprint (${profile.enrolledFrames} voiced frames)")
+                    _voiceEnrollmentState.value = VoiceEnrollmentUiState(
+                        currentStep = 0,
+                        completedSteps = 3,
+                        statusMessage = "Voice ID saved! Crowd Shield & Voice Confirmation are now ON."
+                    )
+                }
+            } else {
+                enrollmentFrames.clear()
+                _voiceEnrollmentState.value = VoiceEnrollmentUiState(
+                    statusMessage = "Could not extract clear speech. Please re-record in a quieter spot."
+                )
+            }
+        } else {
+            _voiceEnrollmentState.value = state.copy(
+                currentStep = nextCompleted,
+                completedSteps = nextCompleted,
+                isRecordingStep = false,
+                stepProgress = 0f,
+                statusMessage = "Sample $nextCompleted saved! Record sample ${nextCompleted + 1} of ${state.totalSteps}."
+            )
+        }
+    }
+
+    fun toggleLiveVoiceTest() {
+        if (_voiceEnrollmentState.value.isTestingVoice) {
+            stopVoiceIdCaptureOnly()
+            return
+        }
+        val currentProfile = voiceProfile.value ?: return
+        refreshPermissions()
+        if (!_hasMicPermission.value) return
+
+        viewModelScope.launch {
+            if (assistantState.value != AssistantState.IDLE && assistantState.value != AssistantState.ERROR) {
+                liveManager.stopSession()
+                delay(150)
+            }
+            stopVoiceIdCaptureOnly()
+
+            val window = ArrayDeque<FrameFeatures>(36)
+            _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
+                isTestingVoice = true,
+                isRecordingStep = false,
+                liveTestMatched = null,
+                liveTestScore = 0f,
+                statusMessage = "Speak now to verify your Voice ID…"
+            )
+
+            audioEngine.startMicrophoneCapture { pcmBytes ->
+                if (!_voiceEnrollmentState.value.isTestingVoice) return@startMicrophoneCapture
+                val frames = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.008f)
+                if (frames.isNotEmpty()) {
+                    for (f in frames) {
+                        if (window.size >= 36) window.removeFirst()
+                        window.addLast(f)
+                    }
+                    if (window.size >= 10) {
+                        val activeProfile = voiceProfile.value ?: currentProfile
+                        val result = VoiceprintEngine.scoreFramesAgainstProfile(window.toList(), activeProfile)
+                        _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
+                            liveTestMatched = result.matched,
+                            liveTestScore = result.score,
+                            statusMessage = if (result.matched) {
+                                "Voice Confirmed (${(result.score * 100).toInt()}%) — Owner recognized!"
+                            } else {
+                                "Different Voice Blocked (${(result.score * 100).toInt()}%)"
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopVoiceIdCaptureOnly() {
+        voiceCaptureTimeoutJob?.cancel()
+        if (_voiceEnrollmentState.value.isRecordingStep || _voiceEnrollmentState.value.isTestingVoice) {
+            audioEngine.stopMicrophoneCapture()
+            _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
+                isRecordingStep = false,
+                isTestingVoice = false
+            )
+        }
+    }
+
+    fun restartVoiceEnrollment() {
+        stopVoiceIdCaptureOnly()
+        enrollmentFrames.clear()
+        _voiceEnrollmentState.value = VoiceEnrollmentUiState()
+    }
+
+    fun setVoiceLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            voiceProfileRepository.updateSettings(enabled = enabled)
+            logger.log("VOICE_ID", "Crowd Shield lock ${if (enabled) "ENABLED" else "DISABLED"}")
+        }
+    }
+
+    fun setVoiceLockStrictness(strictness: VoiceLockStrictness) {
+        viewModelScope.launch {
+            voiceProfileRepository.updateSettings(strictness = strictness)
+            logger.log("VOICE_ID", "Crowd Shield strictness -> ${strictness.name}")
+        }
+    }
+
+    fun setRequireStartConfirmation(required: Boolean) {
+        viewModelScope.launch {
+            voiceProfileRepository.updateSettings(requireStartConfirmation = required)
+        }
+    }
+
+    fun deleteVoiceProfile() {
+        stopVoiceIdCaptureOnly()
+        enrollmentFrames.clear()
+        viewModelScope.launch {
+            voiceProfileRepository.clearVoiceProfile()
+            _voiceEnrollmentState.value = VoiceEnrollmentUiState(
+                statusMessage = "Voice ID removed."
+            )
+            logger.log("VOICE_ID", "Deleted owner Voice ID")
         }
     }
 

@@ -65,10 +65,12 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -113,6 +115,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ArushiViewModel
 import com.example.R
 import com.example.actions.DeviceActionResult
+import com.example.audio.VoiceGateMode
+import com.example.audio.VoiceGateSnapshot
 import com.example.live.AssistantState
 import com.example.live.LiveTranscriptSnapshot
 import com.example.media.ArushiAttachment
@@ -162,14 +166,24 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val isFrontCamera by viewModel.isFrontCamera.collectAsStateWithLifecycle()
     val hasCameraPermission by viewModel.hasCameraPermission.collectAsStateWithLifecycle()
     val cameraPermissionPermanentlyDenied by viewModel.cameraPermissionPermanentlyDenied.collectAsStateWithLifecycle()
+    val voiceProfile by viewModel.voiceProfile.collectAsStateWithLifecycle()
+    val voiceEnrollmentState by viewModel.voiceEnrollmentState.collectAsStateWithLifecycle()
+    val voiceGateState by viewModel.voiceGateState.collectAsStateWithLifecycle()
 
     val hasCredentials = savedApiKey.isNotBlank() || viewModel.hasFirebaseConfig
     val needsApiKeyCard = isApiKeyLoaded && !hasCredentials
     val hasSavedHistory = conversationHistory.isNotEmpty() || memoryFacts.isNotEmpty()
+    var voiceBannerDismissed by remember { mutableStateOf(false) }
+    val showVoiceSetupBanner = voiceProfile == null &&
+        hasCredentials &&
+        hasMicPermission &&
+        !voiceBannerDismissed &&
+        assistantState == AssistantState.IDLE
 
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showShareMediaSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var showVoiceIdSheet by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -333,6 +347,9 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             assistantState = assistantState,
                             hasApiKey = savedApiKey.isNotBlank(),
                             hasSavedHistory = hasSavedHistory,
+                            hasVoiceProfile = voiceProfile != null,
+                            hasVoiceLock = voiceProfile?.enabled == true,
+                            onOpenVoiceId = { showVoiceIdSheet = true },
                             onOpenHistory = { showHistorySheet = true },
                             onOpenApiKey = { viewModel.openApiKeyDialog() },
                             onOpenDiagnostics = { showDiagnosticsSheet = true }
@@ -372,6 +389,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             savedUserName = savedUserName,
                             lastLeftOff = lastLeftOff,
                             isCameraActive = isCameraActive,
+                            voiceGateState = voiceGateState,
                             onExplainAttachment = onExplainAttachmentClick,
                             onClearAttachment = { viewModel.clearCurrentAttachment() }
                         )
@@ -383,8 +401,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             hasContactsPermission = hasContactsPermission,
                             needsContactsPrompt = needsContactsPrompt,
                             isBackgroundRestricted = isBackgroundRestricted,
+                            showVoiceSetupBanner = showVoiceSetupBanner,
                             errorMessage = errorMessage,
                             lastAction = lastAction,
+                            onOpenVoiceId = { showVoiceIdSheet = true },
+                            onDismissVoiceBanner = { voiceBannerDismissed = true },
                             onOpenApiKey = { viewModel.openApiKeyDialog() },
                             onRequestMic = requestMicPermissionOrSettings,
                             onOpenAppSettings = openAppSettings,
@@ -434,6 +455,9 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         assistantState = assistantState,
                         hasApiKey = savedApiKey.isNotBlank(),
                         hasSavedHistory = hasSavedHistory,
+                        hasVoiceProfile = voiceProfile != null,
+                        hasVoiceLock = voiceProfile?.enabled == true,
+                        onOpenVoiceId = { showVoiceIdSheet = true },
                         onOpenHistory = { showHistorySheet = true },
                         onOpenApiKey = { viewModel.openApiKeyDialog() },
                         onOpenDiagnostics = { showDiagnosticsSheet = true }
@@ -474,6 +498,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             savedUserName = savedUserName,
                             lastLeftOff = lastLeftOff,
                             isCameraActive = isCameraActive,
+                            voiceGateState = voiceGateState,
                             onExplainAttachment = onExplainAttachmentClick,
                             onClearAttachment = { viewModel.clearCurrentAttachment() }
                         )
@@ -487,8 +512,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             hasContactsPermission = hasContactsPermission,
                             needsContactsPrompt = needsContactsPrompt,
                             isBackgroundRestricted = isBackgroundRestricted,
+                            showVoiceSetupBanner = showVoiceSetupBanner,
                             errorMessage = errorMessage,
                             lastAction = lastAction,
+                            onOpenVoiceId = { showVoiceIdSheet = true },
+                            onDismissVoiceBanner = { voiceBannerDismissed = true },
                             onOpenApiKey = { viewModel.openApiKeyDialog() },
                             onRequestMic = requestMicPermissionOrSettings,
                             onOpenAppSettings = openAppSettings,
@@ -598,6 +626,38 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         }
     }
 
+    if (showVoiceIdSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                viewModel.stopVoiceIdCaptureOnly()
+                showVoiceIdSheet = false
+            },
+            sheetState = sheetState,
+            containerColor = ObsidianSurface,
+            contentColor = TextPrimary
+        ) {
+            VoiceIdShieldSheet(
+                voiceProfile = voiceProfile,
+                enrollmentState = voiceEnrollmentState,
+                hasMicPermission = hasMicPermission,
+                micLevel = micLevel,
+                onRequestMicPermission = requestMicPermissionOrSettings,
+                onRecordSample = { viewModel.startVoiceEnrollmentRecording() },
+                onToggleTestVoice = { viewModel.toggleLiveVoiceTest() },
+                onSetLockEnabled = { viewModel.setVoiceLockEnabled(it) },
+                onSetRequireConfirmation = { viewModel.setRequireStartConfirmation(it) },
+                onSetStrictness = { viewModel.setVoiceLockStrictness(it) },
+                onRestartEnrollment = { viewModel.restartVoiceEnrollment() },
+                onDeleteProfile = { viewModel.deleteVoiceProfile() },
+                onClose = {
+                    viewModel.stopVoiceIdCaptureOnly()
+                    showVoiceIdSheet = false
+                }
+            )
+        }
+    }
+
     if (showDiagnosticsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -653,6 +713,9 @@ private fun StudioTopBar(
     assistantState: AssistantState,
     hasApiKey: Boolean,
     hasSavedHistory: Boolean,
+    hasVoiceProfile: Boolean,
+    hasVoiceLock: Boolean,
+    onOpenVoiceId: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenDiagnostics: () -> Unit
@@ -692,9 +755,55 @@ private fun StudioTopBar(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box {
+                IconButton(
+                    onClick = onOpenVoiceId,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("voice_id_button")
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                hasVoiceLock -> EmeraldOnline.copy(alpha = 0.16f)
+                                hasVoiceProfile -> ElectricViolet.copy(alpha = 0.16f)
+                                else -> ObsidianCard.copy(alpha = 0.78f)
+                            }
+                        )
+                        .border(
+                            1.dp,
+                            when {
+                                hasVoiceLock -> EmeraldOnline.copy(alpha = 0.58f)
+                                hasVoiceProfile -> ElectricViolet.copy(alpha = 0.45f)
+                                else -> ObsidianCardBorder
+                            },
+                            CircleShape
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = stringResource(R.string.open_voice_id_desc),
+                        tint = when {
+                            hasVoiceLock -> EmeraldOnline
+                            hasVoiceProfile -> LavenderGlow
+                            else -> TextSecondary
+                        }
+                    )
+                }
+                if (!hasVoiceProfile) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .align(Alignment.TopEnd)
+                            .padding(1.dp)
+                            .clip(CircleShape)
+                            .background(AmberConnecting)
+                    )
+                }
+            }
+
             Box {
                 IconButton(
                     onClick = onOpenHistory,
@@ -991,6 +1100,7 @@ private fun StudioIntelligencePanel(
     savedUserName: String?,
     lastLeftOff: String?,
     isCameraActive: Boolean,
+    voiceGateState: VoiceGateSnapshot,
     onExplainAttachment: () -> Unit,
     onClearAttachment: () -> Unit
 ) {
@@ -1004,6 +1114,63 @@ private fun StudioIntelligencePanel(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (voiceGateState.lockEnabled &&
+                (assistantState == AssistantState.LISTENING || assistantState == AssistantState.SPEAKING || assistantState == AssistantState.CONNECTING)
+            ) {
+                val (badgeColor, badgeIcon, badgeText) = when (voiceGateState.mode) {
+                    VoiceGateMode.AWAITING_CONFIRMATION -> Triple(
+                        AmberConnecting,
+                        Icons.Rounded.Lock,
+                        "Voice Confirmation Needed — Speak first to unlock"
+                    )
+                    VoiceGateMode.BLOCKED_OTHER_SPEAKER -> Triple(
+                        CrimsonError,
+                        Icons.Rounded.VerifiedUser,
+                        "Other voice ignored (${voiceGateState.blockedSpeechBursts}) • Listening only for you"
+                    )
+                    VoiceGateMode.OWNER_CONFIRMED -> Triple(
+                        EmeraldOnline,
+                        Icons.Rounded.VerifiedUser,
+                        "Your Voice Confirmed (${(voiceGateState.lastScore * 100).toInt()}%) • Crowd Filtered"
+                    )
+                    VoiceGateMode.FILTERING_AMBIENT -> Triple(
+                        EmeraldOnline,
+                        Icons.Rounded.VerifiedUser,
+                        "Crowd Shield Active • Listening only for your voice"
+                    )
+                    VoiceGateMode.UNPROTECTED -> Triple(LavenderGlow, Icons.Rounded.VerifiedUser, "")
+                }
+                if (badgeText.isNotEmpty()) {
+                    Surface(
+                        color = badgeColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = badgeIcon,
+                                contentDescription = null,
+                                tint = badgeColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = badgeColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
             if (isProcessingAttachment) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1115,6 +1282,10 @@ private fun StudioIntelligencePanel(
                     transcript.arushiSaid
                 transcript.userHeard.isNotBlank() && assistantState == AssistantState.LISTENING ->
                     "\"${transcript.userHeard}\""
+                voiceGateState.lockEnabled &&
+                    voiceGateState.mode == VoiceGateMode.AWAITING_CONFIRMATION &&
+                    assistantState == AssistantState.LISTENING ->
+                    "Say a phrase first to confirm your voice — crowd & other voices stay blocked."
                 isCameraActive && assistantState == AssistantState.LISTENING ->
                     "Live Camera active — show anything to Arushi and ask naturally…"
                 assistantState == AssistantState.LISTENING ->
@@ -1154,8 +1325,11 @@ private fun StudioAlertStrip(
     hasContactsPermission: Boolean,
     needsContactsPrompt: Boolean,
     isBackgroundRestricted: Boolean,
+    showVoiceSetupBanner: Boolean,
     errorMessage: String?,
     lastAction: DeviceActionResult?,
+    onOpenVoiceId: () -> Unit,
+    onDismissVoiceBanner: () -> Unit,
     onOpenApiKey: () -> Unit,
     onRequestMic: () -> Unit,
     onOpenAppSettings: () -> Unit,
@@ -1167,6 +1341,40 @@ private fun StudioAlertStrip(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth()
     ) {
+        AnimatedVisibility(visible = showVoiceSetupBanner, enter = fadeIn(), exit = fadeOut()) {
+            Surface(
+                color = ObsidianCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(imageVector = Icons.Rounded.VerifiedUser, contentDescription = null, tint = LavenderGlow)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.voice_id_setup_banner),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismissVoiceBanner) {
+                        Text("Later", color = TextMuted)
+                    }
+                    Button(
+                        onClick = onOpenVoiceId,
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("setup_voice_id_banner_button")
+                    ) {
+                        Text(stringResource(R.string.voice_id_setup_cta))
+                    }
+                }
+            }
+        }
         AnimatedVisibility(visible = needsApiKeyCard, enter = fadeIn(), exit = fadeOut()) {
             Surface(
                 color = ObsidianCard,

@@ -56,4 +56,15 @@
     <string name="close_camera_desc">Turn off live camera</string>
     <string name="camera_permission_rationale">Allow Camera access so Arushi can see you or whatever you show in live video.</string>
     <string name="grant_camera_permission">Allow Camera</string>
+    <string name="open_voice_id_desc">Voice ID and crowd noise lock settings</string>
+    <string name="voice_id_title">Voice ID &amp; Crowd Shield</string>
+    <string name="voice_id_subtitle">Train Arushi on your voice so she confirms it is you first and ignores other people talking nearby.</string>
+    <string name="voice_id_setup_banner">Set up your Voice ID so Arushi confirms your voice first and ignores crowd voices.</string>
+    <string name="voice_id_setup_cta">Set Voice ID</string>
+    <string name="voice_id_record_btn">Speak Sample</string>
+    <string name="voice_id_recording_btn">Listening to Your Voice…</string>
+    <string name="voice_id_test_btn">Test Live Voice</string>
+    <string name="voice_id_stop_test_btn">Stop Voice Test</string>
+    <string name="voice_id_rerecord_btn">Re-record My Voice</string>
+    <string name="voice_id_delete_btn">Remove Voice ID</string>
 </resources>
