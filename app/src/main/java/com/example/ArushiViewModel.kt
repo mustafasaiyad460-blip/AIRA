@@ -8,9 +8,11 @@ import com.example.actions.DeviceActionResult
 import com.example.audio.ArushiAudioEngine
 import com.example.audio.PipelineLogEntry
 import com.example.audio.PipelineLogger
+import com.example.data.ApiKeyRepository
 import com.example.live.ArushiLiveManager
 import com.example.live.AssistantState
 import com.example.live.LiveTranscriptSnapshot
+import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.launch
 class ArushiViewModel(application: Application) : AndroidViewModel(application) {
     private val logger = PipelineLogger()
     private val audioEngine = ArushiAudioEngine(application, logger)
+    private val apiKeyRepository = ApiKeyRepository(application)
 
     private val _needsContactsPrompt = MutableStateFlow(false)
     val needsContactsPrompt: StateFlow<Boolean> = _needsContactsPrompt.asStateFlow()
@@ -35,6 +38,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         context = application,
         audioEngine = audioEngine,
         deviceActions = deviceActions,
+        apiKeyRepository = apiKeyRepository,
         logger = logger
     )
 
@@ -46,6 +50,66 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     val micLevel: StateFlow<Float> = audioEngine.micLevel
     val speakerLevel: StateFlow<Float> = audioEngine.speakerLevel
     val pipelineLogs: StateFlow<List<PipelineLogEntry>> = logger.logs
+
+    private val _savedApiKey = MutableStateFlow("")
+    val savedApiKey: StateFlow<String> = _savedApiKey.asStateFlow()
+
+    private val _isApiKeyLoaded = MutableStateFlow(false)
+    val isApiKeyLoaded: StateFlow<Boolean> = _isApiKeyLoaded.asStateFlow()
+
+    private val _showApiKeyDialog = MutableStateFlow(false)
+    val showApiKeyDialog: StateFlow<Boolean> = _showApiKeyDialog.asStateFlow()
+
+    val hasFirebaseConfig: Boolean = FirebaseApp.getApps(application).isNotEmpty()
+
+    init {
+        viewModelScope.launch {
+            apiKeyRepository.apiKeyFlow.collect { key ->
+                _savedApiKey.value = key
+                _isApiKeyLoaded.value = true
+            }
+        }
+        viewModelScope.launch {
+            liveManager.requiresApiKey.collect { needed ->
+                if (needed) {
+                    _showApiKeyDialog.value = true
+                }
+            }
+        }
+    }
+
+    fun openApiKeyDialog() {
+        _showApiKeyDialog.value = true
+    }
+
+    fun dismissApiKeyDialog() {
+        _showApiKeyDialog.value = false
+    }
+
+    fun saveApiKey(rawKey: String, connectAfterSave: Boolean = true) {
+        val cleaned = rawKey.trim()
+        if (cleaned.isEmpty()) return
+        viewModelScope.launch {
+            apiKeyRepository.saveApiKey(cleaned)
+            _savedApiKey.value = cleaned
+            _showApiKeyDialog.value = false
+            liveManager.clearError()
+            logger.log("API_KEY", "Saved Gemini API key (${ApiKeyRepository.maskKey(cleaned)})")
+            if (connectAfterSave && _hasMicPermission.value) {
+                liveManager.startSession()
+            }
+        }
+    }
+
+    fun clearApiKey() {
+        viewModelScope.launch {
+            liveManager.stopSession()
+            apiKeyRepository.clearApiKey()
+            _savedApiKey.value = ""
+            liveManager.clearError()
+            logger.log("API_KEY", "Cleared saved Gemini API key")
+        }
+    }
 
     fun setEmotionPreview(emotion: com.example.ui.ArushiEmotion) {
         liveManager.setEmotionManually(emotion)
@@ -76,7 +140,11 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         if (granted) {
             _micPermissionDenied.value = false
             logger.log("PERMISSION", "Microphone permission granted")
-            startVoiceSession()
+            if (_savedApiKey.value.isNotBlank() || hasFirebaseConfig) {
+                startVoiceSession()
+            } else {
+                _showApiKeyDialog.value = true
+            }
         } else {
             _micPermissionDenied.value = true
             logger.log("PERMISSION", "Microphone permission denied", isError = true)
@@ -99,7 +167,13 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleVoiceSession() {
         when (assistantState.value) {
-            AssistantState.IDLE, AssistantState.ERROR -> startVoiceSession()
+            AssistantState.IDLE, AssistantState.ERROR -> {
+                if (_savedApiKey.value.isBlank() && !hasFirebaseConfig) {
+                    _showApiKeyDialog.value = true
+                } else {
+                    startVoiceSession()
+                }
+            }
             AssistantState.CONNECTING, AssistantState.LISTENING, AssistantState.SPEAKING -> stopVoiceSession()
         }
     }
@@ -108,6 +182,10 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         refreshPermissions()
         if (!_hasMicPermission.value) {
             logger.log("PERMISSION", "Microphone permission required before starting Live session")
+            return
+        }
+        if (_savedApiKey.value.isBlank() && !hasFirebaseConfig) {
+            _showApiKeyDialog.value = true
             return
         }
         viewModelScope.launch {

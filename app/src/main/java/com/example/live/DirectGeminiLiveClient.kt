@@ -1,0 +1,496 @@
+package com.example.live
+
+import android.util.Base64
+import com.example.audio.PipelineLogger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class DirectFunctionCall(
+    val id: String?,
+    val name: String,
+    val args: JsonObject
+)
+
+data class DirectFunctionResponse(
+    val id: String?,
+    val name: String,
+    val response: JsonObject
+)
+
+interface DirectGeminiLiveListener {
+    fun onSetupComplete(modelName: String)
+    fun onInterrupted()
+    fun onInputTranscription(text: String)
+    fun onOutputTranscription(text: String)
+    fun onAudioChunk(pcmBytes: ByteArray, mimeType: String)
+    fun onTextOutput(text: String)
+    fun onTurnComplete(turnComplete: Boolean, generationComplete: Boolean)
+    fun onToolCalls(calls: List<DirectFunctionCall>)
+    fun onToolCallsCancelled(ids: List<String>)
+    fun onSessionClosed(errorMessage: String?)
+}
+
+class DirectGeminiLiveClient(
+    private val logger: PipelineLogger
+) {
+    companion object {
+        private const val BASE_WS_URL =
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+
+        private val CANDIDATE_MODELS = listOf(
+            "gemini-3.1-flash-live-preview",
+            "gemini-2.5-flash-native-audio-preview-12-2025"
+        )
+    }
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    private val okHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile
+    private var activeWebSocket: WebSocket? = null
+
+    @Volatile
+    private var activeModelName: String = CANDIDATE_MODELS.first()
+
+    private val isOpenAndReady = AtomicBoolean(false)
+    private val manuallyClosed = AtomicBoolean(false)
+
+    suspend fun connect(
+        apiKey: String,
+        systemPrompt: String,
+        listener: DirectGeminiLiveListener
+    ): String {
+        val trimmedKey = apiKey.trim()
+        require(trimmedKey.isNotEmpty()) { "Gemini API key is empty." }
+
+        manuallyClosed.set(false)
+        var lastError: Throwable? = null
+
+        for ((index, modelName) in CANDIDATE_MODELS.withIndex()) {
+            try {
+                logger.log("LIVE_WS", "Connecting direct Gemini Live WebSocket ($modelName)")
+                connectSingleModel(
+                    apiKey = trimmedKey,
+                    modelName = modelName,
+                    systemPrompt = systemPrompt,
+                    listener = listener
+                )
+                return modelName
+            } catch (e: Exception) {
+                lastError = e
+                val msg = e.message.orEmpty()
+                val isAuthError = msg.contains("API key", ignoreCase = true) ||
+                    msg.contains("API_KEY", ignoreCase = true) ||
+                    msg.contains("401") ||
+                    msg.contains("403") ||
+                    msg.contains("PERMISSION_DENIED", ignoreCase = true)
+                if (isAuthError || index == CANDIDATE_MODELS.lastIndex) {
+                    throw e
+                }
+                logger.log("LIVE_WS", "Model $modelName setup failed ($msg); trying fallback model")
+            }
+        }
+        throw lastError ?: IllegalStateException("Failed to connect to Gemini Live WebSocket.")
+    }
+
+    private suspend fun connectSingleModel(
+        apiKey: String,
+        modelName: String,
+        systemPrompt: String,
+        listener: DirectGeminiLiveListener
+    ) {
+        activeModelName = modelName
+        isOpenAndReady.set(false)
+
+        val setupDeferred = CompletableDeferred<Unit>()
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val request = Request.Builder()
+            .url("$BASE_WS_URL?key=$encodedKey")
+            .build()
+
+        val ws = okHttpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                logger.log("LIVE_WS", "WebSocket opened (HTTP ${response.code}); sending setup for $modelName")
+                val setupPayload = buildSetupPayload(modelName, systemPrompt)
+                webSocket.send(setupPayload)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleRawFrame(text, setupDeferred, listener)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                handleRawFrame(bytes.utf8(), setupDeferred, listener)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                logger.log("LIVE_WS", "WebSocket closing (code=$code, reason=$reason)")
+                webSocket.close(1000, null)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                val wasReady = isOpenAndReady.getAndSet(false)
+                activeWebSocket = null
+                val detail = reason.ifBlank { "Connection closed (code=$code)" }
+                if (!setupDeferred.isCompleted) {
+                    setupDeferred.completeExceptionally(IllegalStateException(detail))
+                } else if (wasReady && !manuallyClosed.get()) {
+                    listener.onSessionClosed(if (code == 1000) null else detail)
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val wasReady = isOpenAndReady.getAndSet(false)
+                activeWebSocket = null
+                val httpDetail = response?.let { "HTTP ${it.code} ${it.message}".trim() }
+                val message = listOfNotNull(httpDetail, t.localizedMessage).joinToString(" — ")
+                    .ifBlank { "WebSocket connection failed" }
+                logger.log("LIVE_WS", "WebSocket failure: $message", isError = true)
+                if (!setupDeferred.isCompleted) {
+                    setupDeferred.completeExceptionally(IllegalStateException(message, t))
+                } else if (wasReady && !manuallyClosed.get()) {
+                    listener.onSessionClosed(message)
+                }
+            }
+        })
+
+        activeWebSocket = ws
+        try {
+            withTimeout(15_000L) {
+                setupDeferred.await()
+            }
+        } catch (e: Exception) {
+            isOpenAndReady.set(false)
+            runCatching { ws.cancel() }
+            if (activeWebSocket === ws) {
+                activeWebSocket = null
+            }
+            throw e
+        }
+    }
+
+    private fun handleRawFrame(
+        rawJson: String,
+        setupDeferred: CompletableDeferred<Unit>,
+        listener: DirectGeminiLiveListener
+    ) {
+        try {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+
+            if ("error" in root) {
+                val errObj = root["error"]?.jsonObject
+                val errMsg = errObj?.get("message")?.jsonPrimitive?.contentOrNull
+                    ?: root["error"].toString()
+                logger.log("LIVE_WS", "Server error frame: $errMsg", isError = true)
+                if (!setupDeferred.isCompleted) {
+                    setupDeferred.completeExceptionally(IllegalStateException(errMsg))
+                } else {
+                    listener.onSessionClosed(errMsg)
+                }
+                return
+            }
+
+            if ("setupComplete" in root) {
+                isOpenAndReady.set(true)
+                logger.log("LIVE_WS", "Direct Gemini Live setupComplete received ($activeModelName)")
+                if (!setupDeferred.isCompleted) {
+                    setupDeferred.complete(Unit)
+                }
+                listener.onSetupComplete(activeModelName)
+            }
+
+            root["serverContent"]?.jsonObject?.let { sc ->
+                if (sc["interrupted"]?.jsonPrimitive?.booleanOrNull == true) {
+                    listener.onInterrupted()
+                    return@let
+                }
+
+                sc["inputTranscription"]?.jsonObject
+                    ?.get("text")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { listener.onInputTranscription(it) }
+
+                sc["outputTranscription"]?.jsonObject
+                    ?.get("text")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { listener.onOutputTranscription(it) }
+
+                val parts = sc["modelTurn"]?.jsonObject?.get("parts")?.jsonArray.orEmpty()
+                for (partEl in parts) {
+                    val partObj = partEl as? JsonObject ?: continue
+                    val inlineData = partObj["inlineData"] as? JsonObject
+                    if (inlineData != null) {
+                        val mimeType = inlineData["mimeType"]?.jsonPrimitive?.contentOrNull
+                            ?: "audio/pcm;rate=24000"
+                        val base64 = inlineData["data"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (base64.isNotEmpty()) {
+                            val pcm = Base64.decode(base64, Base64.DEFAULT)
+                            if (pcm.isNotEmpty()) {
+                                listener.onAudioChunk(pcm, mimeType)
+                            }
+                        }
+                    }
+                    partObj["text"]?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { listener.onTextOutput(it) }
+                }
+
+                val turnComplete = sc["turnComplete"]?.jsonPrimitive?.booleanOrNull ?: false
+                val genComplete = sc["generationComplete"]?.jsonPrimitive?.booleanOrNull ?: false
+                if (turnComplete || genComplete) {
+                    listener.onTurnComplete(turnComplete, genComplete)
+                }
+            }
+
+            root["toolCall"]?.jsonObject?.let { tc ->
+                val rawCalls = tc["functionCalls"]?.jsonArray.orEmpty()
+                val calls = rawCalls.mapNotNull { el ->
+                    val obj = el as? JsonObject ?: return@mapNotNull null
+                    val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val id = obj["id"]?.jsonPrimitive?.contentOrNull
+                    val args = obj["args"] as? JsonObject ?: JsonObject(emptyMap())
+                    DirectFunctionCall(id = id, name = name, args = args)
+                }
+                if (calls.isNotEmpty()) {
+                    listener.onToolCalls(calls)
+                }
+            }
+
+            root["toolCallCancellation"]?.jsonObject?.let { cancelObj ->
+                val ids = cancelObj["ids"]?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                    .orEmpty()
+                listener.onToolCallsCancelled(ids)
+            }
+
+            root["goAway"]?.jsonObject?.let { goAway ->
+                val timeLeft = goAway["timeLeft"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                logger.log("LIVE_WS", "Server goAway notice (timeLeft=$timeLeft)")
+            }
+        } catch (e: Exception) {
+            logger.log("LIVE_WS", "Failed parsing server WebSocket frame", isError = true, throwable = e)
+        }
+    }
+
+    fun sendAudioPcm16k(pcmBytes: ByteArray): Boolean {
+        val ws = activeWebSocket ?: return false
+        if (!isOpenAndReady.get()) return false
+
+        val encoded = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
+        val payload = if (activeModelName.contains("3.1")) {
+            buildJsonObject {
+                put("realtimeInput", buildJsonObject {
+                    put("audio", buildJsonObject {
+                        put("mimeType", JsonPrimitive("audio/pcm;rate=16000"))
+                        put("data", JsonPrimitive(encoded))
+                    })
+                })
+            }
+        } else {
+            buildJsonObject {
+                put("realtimeInput", buildJsonObject {
+                    put("mediaChunks", buildJsonArray {
+                        add(buildJsonObject {
+                            put("mimeType", JsonPrimitive("audio/pcm;rate=16000"))
+                            put("data", JsonPrimitive(encoded))
+                        })
+                    })
+                })
+            }
+        }
+        return ws.send(payload.toString())
+    }
+
+    fun sendTextPrompt(text: String): Boolean {
+        val ws = activeWebSocket ?: return false
+        if (!isOpenAndReady.get()) return false
+
+        val payload = if (activeModelName.contains("3.1")) {
+            buildJsonObject {
+                put("realtimeInput", buildJsonObject {
+                    put("text", JsonPrimitive(text))
+                })
+            }
+        } else {
+            buildJsonObject {
+                put("clientContent", buildJsonObject {
+                    put("turns", buildJsonArray {
+                        add(buildJsonObject {
+                            put("role", JsonPrimitive("user"))
+                            put("parts", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("text", JsonPrimitive(text))
+                                })
+                            })
+                        })
+                    })
+                    put("turnComplete", JsonPrimitive(true))
+                })
+            }
+        }
+        return ws.send(payload.toString())
+    }
+
+    fun sendToolResponses(responses: List<DirectFunctionResponse>): Boolean {
+        val ws = activeWebSocket ?: return false
+        if (!isOpenAndReady.get()) return false
+
+        val payload = buildJsonObject {
+            put("toolResponse", buildJsonObject {
+                put("functionResponses", buildJsonArray {
+                    responses.forEach { resp ->
+                        add(buildJsonObject {
+                            resp.id?.let { put("id", JsonPrimitive(it)) }
+                            put("name", JsonPrimitive(resp.name))
+                            put("response", resp.response)
+                        })
+                    }
+                })
+            })
+        }
+        return ws.send(payload.toString())
+    }
+
+    fun close() {
+        manuallyClosed.set(true)
+        isOpenAndReady.set(false)
+        val ws = activeWebSocket
+        activeWebSocket = null
+        runCatching { ws?.close(1000, "Session ended by user") }
+    }
+
+    private fun buildSetupPayload(modelName: String, systemPrompt: String): String {
+        val payload = buildJsonObject {
+            put("setup", buildJsonObject {
+                put("model", JsonPrimitive("models/$modelName"))
+                put("generationConfig", buildJsonObject {
+                    put("responseModalities", buildJsonArray {
+                        add(JsonPrimitive("AUDIO"))
+                    })
+                    put("speechConfig", buildJsonObject {
+                        put("voiceConfig", buildJsonObject {
+                            put("prebuiltVoiceConfig", buildJsonObject {
+                                put("voiceName", JsonPrimitive("Leda"))
+                            })
+                        })
+                    })
+                })
+                put("systemInstruction", buildJsonObject {
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject {
+                            put("text", JsonPrimitive(systemPrompt))
+                        })
+                    })
+                })
+                put("inputAudioTranscription", JsonObject(emptyMap()))
+                put("outputAudioTranscription", JsonObject(emptyMap()))
+                put("tools", buildJsonArray {
+                    add(buildJsonObject {
+                        put("functionDeclarations", buildToolDeclarationsJson())
+                    })
+                })
+            })
+        }
+        return payload.toString()
+    }
+
+    private fun buildToolDeclarationsJson(): JsonArray {
+        fun decl(
+            name: String,
+            description: String,
+            params: Map<String, String> = emptyMap()
+        ): JsonElement = buildJsonObject {
+            put("name", JsonPrimitive(name))
+            put("description", JsonPrimitive(description))
+            if (params.isNotEmpty()) {
+                put("parameters", buildJsonObject {
+                    put("type", JsonPrimitive("OBJECT"))
+                    put("properties", buildJsonObject {
+                        params.forEach { (paramName, paramDesc) ->
+                            put(paramName, buildJsonObject {
+                                put("type", JsonPrimitive("STRING"))
+                                put("description", JsonPrimitive(paramDesc))
+                            })
+                        }
+                    })
+                    put("required", buildJsonArray {
+                        params.keys.forEach { add(JsonPrimitive(it)) }
+                    })
+                })
+            }
+        }
+
+        return buildJsonArray {
+            add(
+                decl(
+                    name = "openWhatsApp",
+                    description = "Open WhatsApp on the user's Android device. Use for requests like 'Open WhatsApp', 'WhatsApp kholo', or 'WhatsApp chalao'."
+                )
+            )
+            add(
+                decl(
+                    name = "openApp",
+                    description = "Open a supported safe Android app by name (such as WhatsApp, YouTube, Instagram, Spotify, Maps, Chrome, Gmail, Phone).",
+                    params = mapOf("appName" to "Name of the app to open, e.g. YouTube, Instagram, Spotify, WhatsApp.")
+                )
+            )
+            add(
+                decl(
+                    name = "openUrl",
+                    description = "Open a safe HTTPS website URL in the browser.",
+                    params = mapOf("url" to "Valid website URL, e.g. https://wikipedia.org")
+                )
+            )
+            add(
+                decl(
+                    name = "makeCall",
+                    description = "Open the Android phone dialer with a specific phone number ready to call.",
+                    params = mapOf("phoneNumber" to "Phone number digits (optionally with leading + country code).")
+                )
+            )
+            add(
+                decl(
+                    name = "callContact",
+                    description = "Search the user's Android contacts by name (e.g. Mom, Mummy, Dad, Rahul) and open the dialer if exactly one match is found.",
+                    params = mapOf("contactName" to "Name of the contact to look up.")
+                )
+            )
+            add(
+                decl(
+                    name = "setExpression",
+                    description = "Change Arushi's live facial expression on screen to match her current emotion.",
+                    params = mapOf("emotion" to "Must be one of: neutral, happy, shy, angry, teasing.")
+                )
+            )
+        }
+    }
+}

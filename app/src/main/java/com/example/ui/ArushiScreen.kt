@@ -53,10 +53,14 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +69,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,9 +93,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ApiKeyRepository
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -131,6 +140,12 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val hasContactsPermission by viewModel.hasContactsPermission.collectAsStateWithLifecycle()
     val needsContactsPrompt by viewModel.needsContactsPrompt.collectAsStateWithLifecycle()
     val logs by viewModel.pipelineLogs.collectAsStateWithLifecycle()
+    val savedApiKey by viewModel.savedApiKey.collectAsStateWithLifecycle()
+    val isApiKeyLoaded by viewModel.isApiKeyLoaded.collectAsStateWithLifecycle()
+    val showApiKeyDialog by viewModel.showApiKeyDialog.collectAsStateWithLifecycle()
+
+    val hasCredentials = savedApiKey.isNotBlank() || viewModel.hasFirebaseConfig
+    val needsApiKeyCard = isApiKeyLoaded && !hasCredentials
 
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
 
@@ -169,7 +184,9 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     }
 
     val onPrimaryMicClick: () -> Unit = {
-        if (!hasMicPermission && (assistantState == AssistantState.IDLE || assistantState == AssistantState.ERROR)) {
+        if (!hasCredentials) {
+            viewModel.openApiKeyDialog()
+        } else if (!hasMicPermission && (assistantState == AssistantState.IDLE || assistantState == AssistantState.ERROR)) {
             if (micPermissionDenied) {
                 openAppSettings()
             } else {
@@ -219,6 +236,8 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                     ) {
                         ArushiTopBar(
                             assistantState = assistantState,
+                            hasApiKey = savedApiKey.isNotBlank(),
+                            onOpenApiKey = { viewModel.openApiKeyDialog() },
                             onTestSpeaker = { viewModel.testSpeaker440Hz() },
                             onOpenDiagnostics = { showDiagnosticsSheet = true }
                         )
@@ -234,6 +253,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         )
                         VoiceCaptionPill(
                             assistantState = assistantState,
+                            hasCredentials = hasCredentials,
                             transcript = transcript
                         )
                     }
@@ -247,12 +267,14 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         verticalArrangement = Arrangement.Center
                     ) {
                         StatusAndPermissionCards(
+                            needsApiKeyCard = needsApiKeyCard,
                             hasMicPermission = hasMicPermission,
                             micPermissionDenied = micPermissionDenied,
                             hasContactsPermission = hasContactsPermission,
                             needsContactsPrompt = needsContactsPrompt,
                             errorMessage = errorMessage,
                             lastAction = lastAction,
+                            onOpenApiKey = { viewModel.openApiKeyDialog() },
                             onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                             onOpenAppSettings = openAppSettings,
                             onRequestContacts = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
@@ -261,7 +283,9 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         Spacer(modifier = Modifier.height(16.dp))
                         VoiceHintsStrip(
                             onHintClick = { hint ->
-                                if (!hasMicPermission) {
+                                if (!hasCredentials) {
+                                    viewModel.openApiKeyDialog()
+                                } else if (!hasMicPermission) {
                                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 } else {
                                     viewModel.triggerVoiceHint(hint)
@@ -271,6 +295,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         Spacer(modifier = Modifier.height(28.dp))
                         PrimaryVoiceDock(
                             assistantState = assistantState,
+                            hasCredentials = hasCredentials,
                             hasMicPermission = hasMicPermission,
                             micLevel = micLevel,
                             speakerLevel = speakerLevel,
@@ -290,6 +315,8 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                 ) {
                     ArushiTopBar(
                         assistantState = assistantState,
+                        hasApiKey = savedApiKey.isNotBlank(),
+                        onOpenApiKey = { viewModel.openApiKeyDialog() },
                         onTestSpeaker = { viewModel.testSpeaker440Hz() },
                         onOpenDiagnostics = { showDiagnosticsSheet = true }
                     )
@@ -318,18 +345,21 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
 
                         VoiceCaptionPill(
                             assistantState = assistantState,
+                            hasCredentials = hasCredentials,
                             transcript = transcript
                         )
 
                         Spacer(modifier = Modifier.height(12.dp))
 
                         StatusAndPermissionCards(
+                            needsApiKeyCard = needsApiKeyCard,
                             hasMicPermission = hasMicPermission,
                             micPermissionDenied = micPermissionDenied,
                             hasContactsPermission = hasContactsPermission,
                             needsContactsPrompt = needsContactsPrompt,
                             errorMessage = errorMessage,
                             lastAction = lastAction,
+                            onOpenApiKey = { viewModel.openApiKeyDialog() },
                             onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                             onOpenAppSettings = openAppSettings,
                             onRequestContacts = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
@@ -340,7 +370,9 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
 
                         VoiceHintsStrip(
                             onHintClick = { hint ->
-                                if (!hasMicPermission) {
+                                if (!hasCredentials) {
+                                    viewModel.openApiKeyDialog()
+                                } else if (!hasMicPermission) {
                                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 } else {
                                     viewModel.triggerVoiceHint(hint)
@@ -351,6 +383,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
 
                     PrimaryVoiceDock(
                         assistantState = assistantState,
+                        hasCredentials = hasCredentials,
                         hasMicPermission = hasMicPermission,
                         micLevel = micLevel,
                         speakerLevel = speakerLevel,
@@ -360,6 +393,20 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                 }
             }
         }
+    }
+
+    if (showApiKeyDialog) {
+        ApiKeySetupDialog(
+            currentKey = savedApiKey,
+            onDismiss = { viewModel.dismissApiKeyDialog() },
+            onSaveAndConnect = { newKey ->
+                viewModel.saveApiKey(newKey, connectAfterSave = true)
+                if (!hasMicPermission) {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            },
+            onClearKey = { viewModel.clearApiKey() }
+        )
     }
 
     if (showDiagnosticsSheet) {
@@ -410,6 +457,8 @@ private fun AmbientCosmicGlow(assistantState: AssistantState) {
 @Composable
 private fun ArushiTopBar(
     assistantState: AssistantState,
+    hasApiKey: Boolean,
+    onOpenApiKey: () -> Unit,
     onTestSpeaker: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -453,6 +502,28 @@ private fun ArushiTopBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(
+                onClick = onOpenApiKey,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("api_key_button")
+                    .clip(CircleShape)
+                    .background(
+                        if (hasApiKey) EmeraldOnline.copy(alpha = 0.16f) else AmberConnecting.copy(alpha = 0.18f)
+                    )
+                    .border(
+                        1.dp,
+                        if (hasApiKey) EmeraldOnline.copy(alpha = 0.55f) else AmberConnecting.copy(alpha = 0.65f),
+                        CircleShape
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Key,
+                    contentDescription = stringResource(R.string.api_key_update_desc),
+                    tint = if (hasApiKey) EmeraldOnline else AmberConnecting
+                )
+            }
+
             IconButton(
                 onClick = onTestSpeaker,
                 modifier = Modifier
@@ -626,9 +697,12 @@ private fun ArushiLivePortraitStage(
 @Composable
 private fun VoiceCaptionPill(
     assistantState: AssistantState,
+    hasCredentials: Boolean,
     transcript: LiveTranscriptSnapshot
 ) {
     val captionText = when {
+        !hasCredentials ->
+            "Step 1: Enter your Gemini API key below so Arushi can hear and speak with you."
         assistantState == AssistantState.SPEAKING && transcript.arushiSaid.isNotBlank() ->
             transcript.arushiSaid
         transcript.userHeard.isNotBlank() && assistantState == AssistantState.LISTENING ->
@@ -663,12 +737,14 @@ private fun VoiceCaptionPill(
 
 @Composable
 private fun StatusAndPermissionCards(
+    needsApiKeyCard: Boolean,
     hasMicPermission: Boolean,
     micPermissionDenied: Boolean,
     hasContactsPermission: Boolean,
     needsContactsPrompt: Boolean,
     errorMessage: String?,
     lastAction: DeviceActionResult?,
+    onOpenApiKey: () -> Unit,
     onRequestMic: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onRequestContacts: () -> Unit,
@@ -679,6 +755,50 @@ private fun StatusAndPermissionCards(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth()
     ) {
+        AnimatedVisibility(
+            visible = needsApiKeyCard,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Surface(
+                color = ObsidianCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, AmberConnecting.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Key,
+                        contentDescription = null,
+                        tint = AmberConnecting
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.api_key_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Button(
+                        onClick = onOpenApiKey,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AmberConnecting,
+                            contentColor = ObsidianDeep
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_api_key_card_button")
+                    ) {
+                        Text("Enter Key")
+                    }
+                }
+            }
+        }
         AnimatedVisibility(
             visible = !hasMicPermission,
             enter = fadeIn(),
@@ -827,8 +947,15 @@ private fun StatusAndPermissionCards(
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFFFECACA),
                         maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    TextButton(
+                        onClick = onOpenApiKey,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text("Edit Key", color = LavenderGlow)
+                    }
                 }
             }
         }
@@ -876,6 +1003,7 @@ private fun VoiceHintsStrip(
 @Composable
 private fun PrimaryVoiceDock(
     assistantState: AssistantState,
+    hasCredentials: Boolean,
     hasMicPermission: Boolean,
     micLevel: Float,
     speakerLevel: Float,
@@ -967,6 +1095,7 @@ private fun PrimaryVoiceDock(
 
         Text(
             text = when {
+                !hasCredentials -> "Enter Gemini API key first to connect Arushi's voice"
                 !hasMicPermission -> "Tap orb to grant microphone & wake Arushi"
                 isLive -> "Live voice active — speak anytime or tap to stop"
                 else -> "Tap orb to start voice conversation"
@@ -976,6 +1105,116 @@ private fun PrimaryVoiceDock(
             textAlign = TextAlign.Center
         )
     }
+}
+
+@Composable
+private fun ApiKeySetupDialog(
+    currentKey: String,
+    onDismiss: () -> Unit,
+    onSaveAndConnect: (String) -> Unit,
+    onClearKey: () -> Unit
+) {
+    var inputKey by remember(currentKey) { mutableStateOf(currentKey) }
+    var revealKey by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Key,
+                contentDescription = null,
+                tint = AmberConnecting
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.api_key_title),
+                style = MaterialTheme.typography.titleMedium
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.api_key_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+
+                if (currentKey.isNotBlank()) {
+                    Text(
+                        text = "Saved key: ${ApiKeyRepository.maskKey(currentKey)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = EmeraldOnline
+                    )
+                }
+
+                OutlinedTextField(
+                    value = inputKey,
+                    onValueChange = { inputKey = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.api_key_placeholder)) },
+                    visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { revealKey = !revealKey }) {
+                            Icon(
+                                imageVector = if (revealKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (revealKey) "Hide API key" else "Show API key",
+                                tint = TextSecondary
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedBorderColor = ElectricViolet,
+                        unfocusedBorderColor = ObsidianCardBorder,
+                        focusedLabelColor = LavenderGlow,
+                        unfocusedLabelColor = TextMuted,
+                        cursorColor = NeonMagenta
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("api_key_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSaveAndConnect(inputKey) },
+                enabled = inputKey.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("save_api_key_button")
+            ) {
+                Text(stringResource(R.string.api_key_save_connect))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (currentKey.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            onClearKey()
+                            inputKey = ""
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(stringResource(R.string.api_key_clear), color = CrimsonError)
+                    }
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        }
+    )
 }
 
 @Composable

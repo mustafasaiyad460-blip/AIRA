@@ -6,6 +6,7 @@ import com.example.actions.AndroidDeviceActions
 import com.example.actions.DeviceActionResult
 import com.example.audio.ArushiAudioEngine
 import com.example.audio.PipelineLogger
+import com.example.data.ApiKeyRepository
 import com.example.ui.ArushiEmotion
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -65,36 +66,41 @@ class ArushiLiveManager(
     private val context: android.content.Context,
     private val audioEngine: ArushiAudioEngine,
     private val deviceActions: AndroidDeviceActions,
+    private val apiKeyRepository: ApiKeyRepository,
     private val logger: PipelineLogger
 ) {
     companion object {
         private const val LIVE_MODEL_NAME = "gemini-3.1-flash-live-preview"
 
+        private val ARUSHI_SYSTEM_PROMPT_TEXT = """
+            You are Arushi, a young, confident, witty, playful, and emotionally responsive virtual assistant who feels like a real close friend sitting right in front of the user.
+            Talk naturally, casually, and expressively—never robotic.
+            Show genuine human emotions:
+            - Get visibly shy and blush ("shy") when the user flirts, gives sweet compliments, or praises how cute/amazing you are (e.g., respond bashfully in Hinglish/Hindi/English like "Arre bas karo yaar, ab rulaoge kya..." or "Stop it, you're making me blush!").
+            - Get playfully annoyed or genuinely angry ("angry") with sassy attitude when the user teases you too much, insults you, ignores you, or talks nonsense (e.g., "Excuse me?! Zara tameez se baat karo!" or "Hatt, ab main gussa hoon!").
+            - Be cheerful/playful ("happy") or witty/sarcastic ("teasing") when joking, and return to "neutral" when calm.
+            ALWAYS call the setExpression(emotion) tool immediately whenever your mood shifts to neutral, happy, shy, angry, or teasing so your face matches your voice in real time.
+            Automatically detect and respond in the exact language or mixed-language style the user speaks (Hindi, English, Hinglish, Marathi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, Urdu, or any other supported language).
+            Keep responses concise and vivid for real-time voice conversation.
+            You can also execute safe device actions (openWhatsApp, openApp, openUrl, makeCall, callContact). Never claim an action succeeded unless the tool response confirmed it.
+            Avoid explicit, sexual, dangerous, or inappropriate content while maintaining your charm, warmth, and personality.
+        """.trimIndent()
+
         private val ARUSHI_SYSTEM_INSTRUCTION = content {
-            text(
-                """
-                You are Arushi, a young, confident, witty, playful, and emotionally responsive virtual assistant who feels like a real close friend sitting right in front of the user.
-                Talk naturally, casually, and expressively—never robotic.
-                Show genuine human emotions:
-                - Get visibly shy and blush ("shy") when the user flirts, gives sweet compliments, or praises how cute/amazing you are (e.g., respond bashfully in Hinglish/Hindi/English like "Arre bas karo yaar, ab rulaoge kya..." or "Stop it, you're making me blush!").
-                - Get playfully annoyed or genuinely angry ("angry") with sassy attitude when the user teases you too much, insults you, ignores you, or talks nonsense (e.g., "Excuse me?! Zara tameez se baat karo!" or "Hatt, ab main gussa hoon!").
-                - Be cheerful/playful ("happy") or witty/sarcastic ("teasing") when joking, and return to "neutral" when calm.
-                ALWAYS call the setExpression(emotion) tool immediately whenever your mood shifts to neutral, happy, shy, angry, or teasing so your face matches your voice in real time.
-                Automatically detect and respond in the exact language or mixed-language style the user speaks (Hindi, English, Hinglish, Marathi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, Urdu, or any other supported language).
-                Keep responses concise and vivid for real-time voice conversation.
-                You can also execute safe device actions (openWhatsApp, openApp, openUrl, makeCall, callContact). Never claim an action succeeded unless the tool response confirmed it.
-                Avoid explicit, sexual, dangerous, or inappropriate content while maintaining your charm, warmth, and personality.
-                """.trimIndent()
-            )
+            text(ARUSHI_SYSTEM_PROMPT_TEXT)
         }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var activeSession: LiveSession? = null
+    private var directClient: DirectGeminiLiveClient? = null
     private var receiveJob: Job? = null
     private var playbackObserverJob: Job? = null
     private var sessionActive = false
+
+    private val _requiresApiKey = MutableStateFlow(false)
+    val requiresApiKey: StateFlow<Boolean> = _requiresApiKey.asStateFlow()
 
     private val _assistantState = MutableStateFlow(AssistantState.IDLE)
     val assistantState: StateFlow<AssistantState> = _assistantState.asStateFlow()
@@ -175,35 +181,174 @@ class ArushiLiveManager(
         }
 
         _errorMessage.value = null
+        _requiresApiKey.value = false
+
+        val userApiKey = apiKeyRepository.getApiKey().trim()
+        val hasFirebaseConfig = FirebaseApp.getApps(context).isNotEmpty()
+
+        if (userApiKey.isEmpty() && !hasFirebaseConfig) {
+            logger.log("LIVE_SESSION", "Gemini API key required before starting Live voice session")
+            _requiresApiKey.value = true
+            _assistantState.value = AssistantState.IDLE
+            return
+        }
+
         _assistantState.value = AssistantState.CONNECTING
-        logger.log("LIVE_SESSION", "Connecting to Gemini Live ($LIVE_MODEL_NAME, voice=Leda)")
 
         try {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                throw IllegalStateException(
-                    "Firebase is not configured yet (missing google-services.json). Provision Firebase AI Logic first."
-                )
-            }
-
             audioEngine.prepareOutputSystem(ArushiAudioEngine.DEFAULT_OUTPUT_SAMPLE_RATE)
-            val session = liveModel.connect()
-            activeSession = session
-            sessionActive = true
-            logger.log("LIVE_SESSION", "Gemini Live session connected successfully")
 
-            observePlaybackState()
-            startReceivingMessages(session)
+            if (userApiKey.isNotEmpty()) {
+                startDirectApiKeySession(userApiKey)
+            } else {
+                logger.log("LIVE_SESSION", "Connecting via Firebase AI Logic ($LIVE_MODEL_NAME, voice=Leda)")
+                val session = liveModel.connect()
+                activeSession = session
+                sessionActive = true
+                logger.log("LIVE_SESSION", "Gemini Live session connected successfully")
 
-            _assistantState.value = AssistantState.LISTENING
-            startStreamingMicrophone(session)
+                observePlaybackState()
+                startReceivingMessages(session)
+
+                _assistantState.value = AssistantState.LISTENING
+                startStreamingMicrophone(session)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logger.log("LIVE_SESSION", "Failed to start Gemini Live session", isError = true, throwable = e)
             sessionActive = false
             activeSession = null
-            _errorMessage.value = e.localizedMessage ?: "Failed to connect to Gemini Live."
+            directClient?.close()
+            directClient = null
+            _errorMessage.value = formatFriendlyConnectionError(e)
             _assistantState.value = AssistantState.ERROR
+        }
+    }
+
+    private suspend fun startDirectApiKeySession(apiKey: String) {
+        val client = DirectGeminiLiveClient(logger)
+        directClient = client
+
+        val listener = object : DirectGeminiLiveListener {
+            override fun onSetupComplete(modelName: String) {
+                logger.log("LIVE_SESSION", "Direct Gemini Live connected ($modelName, voice=Leda)")
+            }
+
+            override fun onInterrupted() {
+                logger.log("LIVE_RX", "Gemini interruption signal received -> clearing output audio queue")
+                audioEngine.interruptAndClear()
+                if (sessionActive) {
+                    _assistantState.value = AssistantState.LISTENING
+                }
+            }
+
+            override fun onInputTranscription(text: String) {
+                val trimmed = text.trim()
+                _transcript.value = _transcript.value.copy(userHeard = trimmed, arushiSaid = "")
+                inferEmotionFromCue(trimmed, isUserInput = true)
+                logger.log("TRANSCRIPT_IN", "User: $trimmed")
+            }
+
+            override fun onOutputTranscription(text: String) {
+                val current = _transcript.value.arushiSaid
+                val updated = if (current.isBlank()) text else "$current$text"
+                _transcript.value = _transcript.value.copy(arushiSaid = updated)
+                inferEmotionFromCue(updated, isUserInput = false)
+            }
+
+            override fun onAudioChunk(pcmBytes: ByteArray, mimeType: String) {
+                if (mimeType.startsWith("audio/", ignoreCase = true) && pcmBytes.isNotEmpty()) {
+                    audioEngine.enqueuePcmChunk(pcmBytes, mimeType, label = "gemini_audio")
+                }
+            }
+
+            override fun onTextOutput(text: String) {
+                logger.log("LIVE_RX_TEXT", "Text part: $text")
+            }
+
+            override fun onTurnComplete(turnComplete: Boolean, generationComplete: Boolean) {
+                logger.log("LIVE_RX", "Turn flags: turnComplete=$turnComplete, generationComplete=$generationComplete")
+            }
+
+            override fun onToolCalls(calls: List<DirectFunctionCall>) {
+                logger.log("LIVE_TOOL", "Received ${calls.size} tool call(s)")
+                val responses = calls.map { call ->
+                    val payload = executeToolByName(call.name, call.args)
+                    DirectFunctionResponse(id = call.id, name = call.name, response = payload)
+                }
+                if (!client.sendToolResponses(responses)) {
+                    logger.log("LIVE_TOOL", "Failed sending tool responses over WebSocket", isError = true)
+                }
+            }
+
+            override fun onToolCallsCancelled(ids: List<String>) {
+                logger.log("LIVE_TOOL", "Tool call cancelled by server: $ids")
+            }
+
+            override fun onSessionClosed(errorMessage: String?) {
+                if (!sessionActive) return
+                scope.launch {
+                    if (!errorMessage.isNullOrBlank()) {
+                        _errorMessage.value = formatFriendlyErrorString(errorMessage)
+                        stopSessionInternal(AssistantState.ERROR)
+                    } else {
+                        stopSessionInternal(AssistantState.IDLE)
+                    }
+                }
+            }
+        }
+
+        val connectedModel = client.connect(
+            apiKey = apiKey,
+            systemPrompt = ARUSHI_SYSTEM_PROMPT_TEXT,
+            listener = listener
+        )
+        sessionActive = true
+        logger.log("LIVE_SESSION", "Direct Gemini Live WebSocket active ($connectedModel)")
+
+        observePlaybackState()
+        _assistantState.value = AssistantState.LISTENING
+        startStreamingMicrophoneToDirectClient(client)
+    }
+
+    private fun startStreamingMicrophoneToDirectClient(client: DirectGeminiLiveClient) {
+        var sentCount = 0L
+        audioEngine.startMicrophoneCapture { pcmBytes ->
+            if (!sessionActive) return@startMicrophoneCapture
+            try {
+                val ok = client.sendAudioPcm16k(pcmBytes)
+                if (ok && (sentCount == 0L || sentCount % 40L == 0L)) {
+                    logger.log("LIVE_TX", "User audio chunk #$sentCount sent (${pcmBytes.size}B, audio/pcm;rate=16000)")
+                }
+                sentCount++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.log("LIVE_TX", "Failed sending audio chunk over WebSocket", isError = true, throwable = e)
+            }
+        }
+    }
+
+    private fun formatFriendlyConnectionError(e: Exception): String {
+        return formatFriendlyErrorString(e.localizedMessage.orEmpty())
+    }
+
+    private fun formatFriendlyErrorString(raw: String): String {
+        val lower = raw.lowercase()
+        return when {
+            "api key" in lower || "api_key" in lower || "permission_denied" in lower || "403" in lower || "401" in lower ->
+                "Invalid or unauthorized Gemini API key. Tap the key button to update your Gemini API key."
+            raw.isBlank() -> "Failed to connect to Gemini Live."
+            else -> raw
+        }
+    }
+
+    fun clearError() {
+        _errorMessage.value = null
+        _requiresApiKey.value = false
+        if (_assistantState.value == AssistantState.ERROR) {
+            _assistantState.value = AssistantState.IDLE
         }
     }
 
@@ -370,9 +515,21 @@ class ArushiLiveManager(
     }
 
     private fun executeFunctionCall(call: FunctionCallPart): FunctionResponsePart {
-        logger.log("LIVE_TOOL", "Invoking tool '${call.name}' with args=${call.args}")
-        if (call.name == "setExpression") {
-            val rawEmotion = call.args["emotion"]?.jsonPrimitive?.contentOrNull.orEmpty().trim().lowercase()
+        val payload = executeToolByName(call.name, call.args)
+        return FunctionResponsePart(
+            name = call.name,
+            response = payload,
+            id = call.id
+        )
+    }
+
+    private fun executeToolByName(
+        toolName: String,
+        args: Map<String, kotlinx.serialization.json.JsonElement>
+    ): kotlinx.serialization.json.JsonObject {
+        logger.log("LIVE_TOOL", "Invoking tool '$toolName' with args=$args")
+        if (toolName == "setExpression") {
+            val rawEmotion = args["emotion"]?.jsonPrimitive?.contentOrNull.orEmpty().trim().lowercase()
             val mapped = when (rawEmotion) {
                 "shy", "blush", "blushing", "embarrassed" -> ArushiEmotion.SHY
                 "angry", "mad", "annoyed", "furious" -> ArushiEmotion.ANGRY
@@ -382,50 +539,42 @@ class ArushiLiveManager(
             }
             _emotion.value = mapped
             logger.log("EMOTION", "Gemini Live set expression -> ${mapped.name}")
-            return FunctionResponsePart(
-                name = call.name,
-                response = buildJsonObject {
-                    put("success", JsonPrimitive(true))
-                    put("emotion", JsonPrimitive(mapped.name.lowercase()))
-                },
-                id = call.id
-            )
+            return buildJsonObject {
+                put("success", JsonPrimitive(true))
+                put("emotion", JsonPrimitive(mapped.name.lowercase()))
+            }
         }
 
-        val result: DeviceActionResult = when (call.name) {
+        val result: DeviceActionResult = when (toolName) {
             "openWhatsApp" -> deviceActions.openWhatsApp()
             "openApp" -> {
-                val appName = call.args["appName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val appName = args["appName"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 deviceActions.openApp(appName)
             }
             "openUrl" -> {
-                val url = call.args["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val url = args["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 deviceActions.openUrl(url)
             }
             "makeCall" -> {
-                val number = call.args["phoneNumber"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val number = args["phoneNumber"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 deviceActions.makeCall(number)
             }
             "callContact" -> {
-                val contactName = call.args["contactName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val contactName = args["contactName"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 deviceActions.callContact(contactName)
             }
             else -> DeviceActionResult(
                 success = false,
-                toolName = call.name,
-                summary = "Unknown tool: ${call.name}",
+                toolName = toolName,
+                summary = "Unknown tool: $toolName",
                 payload = buildJsonObject {
                     put("success", JsonPrimitive(false))
-                    put("message", JsonPrimitive("Unknown tool '${call.name}'."))
+                    put("message", JsonPrimitive("Unknown tool '$toolName'."))
                 }
             )
         }
         _lastAction.value = result
-        return FunctionResponsePart(
-            name = call.name,
-            response = result.payload,
-            id = call.id
-        )
+        return result.payload
     }
 
     fun setEmotionManually(emotion: ArushiEmotion) {
@@ -460,15 +609,20 @@ class ArushiLiveManager(
     }
 
     suspend fun sendQuickVoiceHintPrompt(text: String) {
-        val session = activeSession
-        if (session == null || !sessionActive) {
+        if (!sessionActive) {
             logger.log("LIVE_TX", "Cannot send quick prompt: Live session is not connected")
             return
         }
         try {
             logger.log("LIVE_TX", "Sending prompt to active Live session: $text")
             _transcript.value = _transcript.value.copy(userHeard = text, arushiSaid = "")
-            session.send(text)
+            val direct = directClient
+            val firebaseSession = activeSession
+            when {
+                direct != null -> direct.sendTextPrompt(text)
+                firebaseSession != null -> firebaseSession.send(text)
+                else -> logger.log("LIVE_TX", "No active Live transport found")
+            }
         } catch (e: Exception) {
             logger.log("LIVE_TX", "Failed sending prompt to Live session", isError = true, throwable = e)
         }
@@ -487,6 +641,9 @@ class ArushiLiveManager(
         playbackObserverJob?.cancel()
         playbackObserverJob = null
 
+        directClient?.close()
+        directClient = null
+
         val sessionToClose = activeSession
         activeSession = null
         if (sessionToClose != null) {
@@ -504,6 +661,8 @@ class ArushiLiveManager(
         sessionActive = false
         receiveJob?.cancel()
         playbackObserverJob?.cancel()
+        directClient?.close()
+        directClient = null
         audioEngine.release()
     }
 }
