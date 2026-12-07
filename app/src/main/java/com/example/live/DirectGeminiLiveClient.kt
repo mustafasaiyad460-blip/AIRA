@@ -360,6 +360,61 @@ class DirectGeminiLiveClient(
         return ws.send(payload.toString())
     }
 
+    fun sendVisualDocument(pageImages: List<ByteArray>, promptText: String): Boolean {
+        val ws = activeWebSocket ?: return false
+        if (!isOpenAndReady.get() || pageImages.isEmpty()) return false
+
+        return if (activeModelName.contains("3.1")) {
+            var allSent = true
+            pageImages.forEach { imageBytes ->
+                val encoded = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
+                val framePayload = buildJsonObject {
+                    put("realtimeInput", buildJsonObject {
+                        put("video", buildJsonObject {
+                            put("mimeType", JsonPrimitive("image/jpeg"))
+                            put("data", JsonPrimitive(encoded))
+                        })
+                    })
+                }
+                if (!ws.send(framePayload.toString())) {
+                    allSent = false
+                }
+            }
+            val textPayload = buildJsonObject {
+                put("realtimeInput", buildJsonObject {
+                    put("text", JsonPrimitive(promptText))
+                })
+            }
+            allSent && ws.send(textPayload.toString())
+        } else {
+            val payload = buildJsonObject {
+                put("clientContent", buildJsonObject {
+                    put("turns", buildJsonArray {
+                        add(buildJsonObject {
+                            put("role", JsonPrimitive("user"))
+                            put("parts", buildJsonArray {
+                                pageImages.forEach { imageBytes ->
+                                    val encoded = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
+                                    add(buildJsonObject {
+                                        put("inlineData", buildJsonObject {
+                                            put("mimeType", JsonPrimitive("image/jpeg"))
+                                            put("data", JsonPrimitive(encoded))
+                                        })
+                                    })
+                                }
+                                add(buildJsonObject {
+                                    put("text", JsonPrimitive(promptText))
+                                })
+                            })
+                        })
+                    })
+                    put("turnComplete", JsonPrimitive(true))
+                })
+            }
+            ws.send(payload.toString())
+        }
+    }
+
     fun sendToolResponses(responses: List<DirectFunctionResponse>): Boolean {
         val ws = activeWebSocket ?: return false
         if (!isOpenAndReady.get()) return false

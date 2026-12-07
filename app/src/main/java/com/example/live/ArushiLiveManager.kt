@@ -7,6 +7,8 @@ import com.example.actions.DeviceActionResult
 import com.example.audio.ArushiAudioEngine
 import com.example.audio.PipelineLogger
 import com.example.data.ApiKeyRepository
+import com.example.media.ArushiAttachment
+import com.example.media.AttachmentKind
 import com.example.ui.ArushiEmotion
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -82,6 +84,7 @@ class ArushiLiveManager(
             ALWAYS call the setExpression(emotion) tool immediately whenever your mood shifts to neutral, happy, shy, angry, or teasing so your face matches your voice in real time.
             Automatically detect and respond in the exact language or mixed-language style the user speaks (Hindi, English, Hinglish, Marathi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, Urdu, or any other supported language).
             Keep responses concise and vivid for real-time voice conversation.
+            When the user shares a screenshot, photo, image, or PDF document pages with you, inspect every visual detail, text, numbers, tables, errors, or layout thoroughly and explain clearly what it is and what everything inside means, then invite follow-up questions.
             You can also execute safe device actions (openWhatsApp, openApp, openUrl, makeCall, callContact). Never claim an action succeeded unless the tool response confirmed it.
             Avoid explicit, sexual, dangerous, or inappropriate content while maintaining your charm, warmth, and personality.
         """.trimIndent()
@@ -625,6 +628,54 @@ class ArushiLiveManager(
             }
         } catch (e: Exception) {
             logger.log("LIVE_TX", "Failed sending prompt to Live session", isError = true, throwable = e)
+        }
+    }
+
+    suspend fun showAttachmentToArushi(
+        attachment: ArushiAttachment,
+        customQuestion: String? = null
+    ) {
+        if (!sessionActive) {
+            logger.log("LIVE_MEDIA", "Cannot send attachment: Live session is not connected")
+            return
+        }
+        val kindLabel = when (attachment.kind) {
+            AttachmentKind.PDF -> "PDF document (${attachment.analyzedPages} of ${attachment.totalPages} page(s))"
+            AttachmentKind.IMAGE -> "photo / screenshot / image"
+        }
+        val prompt = if (!customQuestion.isNullOrBlank()) {
+            "Regarding the $kindLabel '${attachment.displayName}' I just shared: $customQuestion"
+        } else {
+            "I just uploaded and showed you this $kindLabel named '${attachment.displayName}'. " +
+                "Please look carefully at everything inside it (all text, numbers, UI, objects, errors, or details), " +
+                "understand it completely, and explain to me in a natural conversational voice what this is and everything important inside it."
+        }
+
+        try {
+            val totalKb = attachment.pageImages.sumOf { it.size } / 1024
+            logger.log(
+                "LIVE_MEDIA",
+                "Sending ${attachment.kind.name} '${attachment.displayName}' (${attachment.pageImages.size} frame(s), ${totalKb}KB) to Gemini Live"
+            )
+            _transcript.value = _transcript.value.copy(
+                userHeard = "Shared ${attachment.displayName}",
+                arushiSaid = ""
+            )
+
+            val direct = directClient
+            val firebaseSession = activeSession
+            when {
+                direct != null -> direct.sendVisualDocument(attachment.pageImages, prompt)
+                firebaseSession != null -> {
+                    attachment.pageImages.forEach { imageBytes ->
+                        firebaseSession.sendVideoRealtime(InlineData(imageBytes, "image/jpeg"))
+                    }
+                    firebaseSession.sendTextRealtime(prompt)
+                }
+                else -> logger.log("LIVE_MEDIA", "No active Live transport found")
+            }
+        } catch (e: Exception) {
+            logger.log("LIVE_MEDIA", "Failed sending attachment to Gemini Live", isError = true, throwable = e)
         }
     }
 

@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.actions.AndroidDeviceActions
@@ -12,6 +13,8 @@ import com.example.data.ApiKeyRepository
 import com.example.live.ArushiLiveManager
 import com.example.live.AssistantState
 import com.example.live.LiveTranscriptSnapshot
+import com.example.media.ArushiAttachment
+import com.example.media.DocumentAttachmentProcessor
 import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,6 +63,14 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val _showApiKeyDialog = MutableStateFlow(false)
     val showApiKeyDialog: StateFlow<Boolean> = _showApiKeyDialog.asStateFlow()
 
+    private val _currentAttachment = MutableStateFlow<ArushiAttachment?>(null)
+    val currentAttachment: StateFlow<ArushiAttachment?> = _currentAttachment.asStateFlow()
+
+    private val _isProcessingAttachment = MutableStateFlow(false)
+    val isProcessingAttachment: StateFlow<Boolean> = _isProcessingAttachment.asStateFlow()
+
+    private var pendingAttachmentToSend: ArushiAttachment? = null
+
     val hasFirebaseConfig: Boolean = FirebaseApp.getApps(application).isNotEmpty()
 
     init {
@@ -73,6 +84,15 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             liveManager.requiresApiKey.collect { needed ->
                 if (needed) {
                     _showApiKeyDialog.value = true
+                }
+            }
+        }
+        viewModelScope.launch {
+            liveManager.assistantState.collect { state ->
+                val pending = pendingAttachmentToSend
+                if (state == AssistantState.LISTENING && pending != null) {
+                    pendingAttachmentToSend = null
+                    liveManager.showAttachmentToArushi(pending)
                 }
             }
         }
@@ -111,6 +131,54 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun onMediaUriSelected(uri: Uri) {
+        viewModelScope.launch {
+            _isProcessingAttachment.value = true
+            try {
+                val attachment = DocumentAttachmentProcessor.processUri(getApplication(), uri)
+                _currentAttachment.value = attachment
+                logger.log(
+                    "MEDIA",
+                    "Prepared ${attachment.kind.name} '${attachment.displayName}' (${attachment.analyzedPages}/${attachment.totalPages} pages)"
+                )
+
+                val state = assistantState.value
+                if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
+                    liveManager.showAttachmentToArushi(attachment)
+                } else {
+                    pendingAttachmentToSend = attachment
+                    if (_savedApiKey.value.isBlank() && !hasFirebaseConfig) {
+                        _showApiKeyDialog.value = true
+                    } else if (_hasMicPermission.value) {
+                        liveManager.startSession()
+                    }
+                }
+            } catch (e: Exception) {
+                logger.log("MEDIA", "Failed reading uploaded file", isError = true, throwable = e)
+            } finally {
+                _isProcessingAttachment.value = false
+            }
+        }
+    }
+
+    fun explainCurrentAttachment() {
+        val attachment = _currentAttachment.value ?: return
+        val state = assistantState.value
+        if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
+            viewModelScope.launch {
+                liveManager.showAttachmentToArushi(attachment)
+            }
+        } else {
+            pendingAttachmentToSend = attachment
+            startVoiceSession()
+        }
+    }
+
+    fun clearCurrentAttachment() {
+        _currentAttachment.value = null
+        pendingAttachmentToSend = null
+    }
+
     fun setEmotionPreview(emotion: com.example.ui.ArushiEmotion) {
         liveManager.setEmotionManually(emotion)
     }
@@ -118,8 +186,8 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val _hasMicPermission = MutableStateFlow(audioEngine.hasRecordPermission())
     val hasMicPermission: StateFlow<Boolean> = _hasMicPermission.asStateFlow()
 
-    private val _micPermissionDenied = MutableStateFlow(false)
-    val micPermissionDenied: StateFlow<Boolean> = _micPermissionDenied.asStateFlow()
+    private val _micPermissionPermanentlyDenied = MutableStateFlow(false)
+    val micPermissionPermanentlyDenied: StateFlow<Boolean> = _micPermissionPermanentlyDenied.asStateFlow()
 
     private val _hasContactsPermission = MutableStateFlow(deviceActions.hasContactsPermission())
     val hasContactsPermission: StateFlow<Boolean> = _hasContactsPermission.asStateFlow()
@@ -127,7 +195,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     fun refreshPermissions() {
         _hasMicPermission.value = audioEngine.hasRecordPermission()
         if (_hasMicPermission.value) {
-            _micPermissionDenied.value = false
+            _micPermissionPermanentlyDenied.value = false
         }
         _hasContactsPermission.value = deviceActions.hasContactsPermission()
         if (_hasContactsPermission.value) {
@@ -135,10 +203,10 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun onMicPermissionResult(granted: Boolean) {
+    fun onMicPermissionResult(granted: Boolean, permanentlyDenied: Boolean = false) {
         _hasMicPermission.value = granted
         if (granted) {
-            _micPermissionDenied.value = false
+            _micPermissionPermanentlyDenied.value = false
             logger.log("PERMISSION", "Microphone permission granted")
             if (_savedApiKey.value.isNotBlank() || hasFirebaseConfig) {
                 startVoiceSession()
@@ -146,8 +214,16 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                 _showApiKeyDialog.value = true
             }
         } else {
-            _micPermissionDenied.value = true
-            logger.log("PERMISSION", "Microphone permission denied", isError = true)
+            _micPermissionPermanentlyDenied.value = permanentlyDenied
+            logger.log(
+                "PERMISSION",
+                if (permanentlyDenied) {
+                    "Microphone permission needs to be enabled in App Settings"
+                } else {
+                    "Microphone permission not granted yet; tap Allow Mic to try again"
+                },
+                isError = false
+            )
         }
     }
 
@@ -157,7 +233,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         if (granted) {
             logger.log("PERMISSION", "Contacts permission granted")
         } else {
-            logger.log("PERMISSION", "Contacts permission denied", isError = true)
+            logger.log("PERMISSION", "Contacts permission not granted by user", isError = false)
         }
     }
 

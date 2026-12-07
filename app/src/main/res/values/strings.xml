@@ -29,4 +29,13 @@
     <string name="api_key_save_connect">Save &amp; Connect</string>
     <string name="api_key_update_desc">Configure Gemini API key</string>
     <string name="api_key_clear">Clear Key</string>
+    <string name="upload_media_desc">Upload screenshot, photo, image, or PDF for Arushi</string>
+    <string name="share_with_arushi_title">Show Arushi</string>
+    <string name="share_with_arushi_subtitle">Upload a screenshot, photo, image, or PDF and Arushi will analyze and explain everything inside.</string>
+    <string name="pick_photo_screenshot_title">Photo, Screenshot or Image</string>
+    <string name="pick_photo_screenshot_sub">Explain UI errors, text, charts, notes or photos</string>
+    <string name="pick_pdf_title">PDF Document</string>
+    <string name="pick_pdf_sub">Read &amp; explain bills, reports, forms or pages</string>
+    <string name="explain_attachment">Explain</string>
+    <string name="clear_attachment_desc">Remove attachment</string>
 </resources>
