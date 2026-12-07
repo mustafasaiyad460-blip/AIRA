@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,12 +62,15 @@ import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -150,12 +154,22 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val showApiKeyDialog by viewModel.showApiKeyDialog.collectAsStateWithLifecycle()
     val currentAttachment by viewModel.currentAttachment.collectAsStateWithLifecycle()
     val isProcessingAttachment by viewModel.isProcessingAttachment.collectAsStateWithLifecycle()
+    val conversationHistory by viewModel.conversationHistory.collectAsStateWithLifecycle()
+    val memoryFacts by viewModel.memoryFacts.collectAsStateWithLifecycle()
+    val savedUserName by viewModel.savedUserName.collectAsStateWithLifecycle()
+    val lastLeftOff by viewModel.lastLeftOff.collectAsStateWithLifecycle()
+    val isCameraActive by viewModel.isCameraActive.collectAsStateWithLifecycle()
+    val isFrontCamera by viewModel.isFrontCamera.collectAsStateWithLifecycle()
+    val hasCameraPermission by viewModel.hasCameraPermission.collectAsStateWithLifecycle()
+    val cameraPermissionPermanentlyDenied by viewModel.cameraPermissionPermanentlyDenied.collectAsStateWithLifecycle()
 
     val hasCredentials = savedApiKey.isNotBlank() || viewModel.hasFirebaseConfig
     val needsApiKeyCard = isApiKeyLoaded && !hasCredentials
+    val hasSavedHistory = conversationHistory.isNotEmpty() || memoryFacts.isNotEmpty()
 
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showShareMediaSheet by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -181,6 +195,21 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                 Manifest.permission.RECORD_AUDIO
             )
         viewModel.onMicPermissionResult(
+            granted = granted,
+            permanentlyDenied = permanentlyDenied
+        )
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val permanentlyDenied = !granted &&
+            activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.CAMERA
+            )
+        viewModel.onCameraPermissionResult(
             granted = granted,
             permanentlyDenied = permanentlyDenied
         )
@@ -238,6 +267,20 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         }
     }
 
+    val onCameraButtonClick: () -> Unit = {
+        if (!hasCredentials) {
+            viewModel.openApiKeyDialog()
+        } else if (!hasCameraPermission) {
+            if (cameraPermissionPermanentlyDenied) {
+                openAppSettings()
+            } else {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        } else {
+            viewModel.toggleCamera()
+        }
+    }
+
     val onExplainAttachmentClick: () -> Unit = {
         if (!hasCredentials) {
             viewModel.openApiKeyDialog()
@@ -289,6 +332,8 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         StudioTopBar(
                             assistantState = assistantState,
                             hasApiKey = savedApiKey.isNotBlank(),
+                            hasSavedHistory = hasSavedHistory,
+                            onOpenHistory = { showHistorySheet = true },
                             onOpenApiKey = { viewModel.openApiKeyDialog() },
                             onOpenDiagnostics = { showDiagnosticsSheet = true }
                         )
@@ -297,6 +342,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             emotion = emotion,
                             micLevel = micLevel,
                             speakerLevel = speakerLevel,
+                            isCameraActive = isCameraActive,
+                            isFrontCamera = isFrontCamera,
+                            onFrameCaptured = { viewModel.onLiveCameraFrame(it) },
+                            onFlipCamera = { viewModel.flipCamera() },
+                            onCloseCamera = { viewModel.stopCamera() },
                             onSelectEmotion = { viewModel.setEmotionPreview(it) },
                             modifier = Modifier
                                 .weight(1f, fill = false)
@@ -319,6 +369,9 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             transcript = transcript,
                             attachment = currentAttachment,
                             isProcessingAttachment = isProcessingAttachment,
+                            savedUserName = savedUserName,
+                            lastLeftOff = lastLeftOff,
+                            isCameraActive = isCameraActive,
                             onExplainAttachment = onExplainAttachmentClick,
                             onClearAttachment = { viewModel.clearCurrentAttachment() }
                         )
@@ -358,9 +411,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             assistantState = assistantState,
                             hasCredentials = hasCredentials,
                             hasMicPermission = hasMicPermission,
+                            isCameraActive = isCameraActive,
                             micLevel = micLevel,
                             speakerLevel = speakerLevel,
                             onUploadClick = { showShareMediaSheet = true },
+                            onCameraClick = onCameraButtonClick,
                             onMicClick = onPrimaryMicClick,
                             onTestSpeakerClick = { viewModel.testSpeaker440Hz() }
                         )
@@ -378,6 +433,8 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                     StudioTopBar(
                         assistantState = assistantState,
                         hasApiKey = savedApiKey.isNotBlank(),
+                        hasSavedHistory = hasSavedHistory,
+                        onOpenHistory = { showHistorySheet = true },
                         onOpenApiKey = { viewModel.openApiKeyDialog() },
                         onOpenDiagnostics = { showDiagnosticsSheet = true }
                     )
@@ -395,6 +452,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             emotion = emotion,
                             micLevel = micLevel,
                             speakerLevel = speakerLevel,
+                            isCameraActive = isCameraActive,
+                            isFrontCamera = isFrontCamera,
+                            onFrameCaptured = { viewModel.onLiveCameraFrame(it) },
+                            onFlipCamera = { viewModel.flipCamera() },
+                            onCloseCamera = { viewModel.stopCamera() },
                             onSelectEmotion = { viewModel.setEmotionPreview(it) },
                             modifier = Modifier.widthIn(
                                 max = if (this@BoxWithConstraints.maxHeight < 710.dp) 256.dp else 318.dp
@@ -409,6 +471,9 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             transcript = transcript,
                             attachment = currentAttachment,
                             isProcessingAttachment = isProcessingAttachment,
+                            savedUserName = savedUserName,
+                            lastLeftOff = lastLeftOff,
+                            isCameraActive = isCameraActive,
                             onExplainAttachment = onExplainAttachmentClick,
                             onClearAttachment = { viewModel.clearCurrentAttachment() }
                         )
@@ -453,9 +518,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         assistantState = assistantState,
                         hasCredentials = hasCredentials,
                         hasMicPermission = hasMicPermission,
+                        isCameraActive = isCameraActive,
                         micLevel = micLevel,
                         speakerLevel = speakerLevel,
                         onUploadClick = { showShareMediaSheet = true },
+                        onCameraClick = onCameraButtonClick,
                         onMicClick = onPrimaryMicClick,
                         onTestSpeakerClick = { viewModel.testSpeaker440Hz() }
                     )
@@ -500,6 +567,35 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
             },
             onClearKey = { viewModel.clearApiKey() }
         )
+    }
+
+    if (showHistorySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showHistorySheet = false },
+            sheetState = sheetState,
+            containerColor = ObsidianSurface,
+            contentColor = TextPrimary
+        ) {
+            ArushiHistorySheet(
+                messages = conversationHistory,
+                facts = memoryFacts,
+                lastLeftOff = lastLeftOff,
+                onContinueFromLast = {
+                    showHistorySheet = false
+                    if (!hasCredentials) {
+                        viewModel.openApiKeyDialog()
+                    } else if (!hasMicPermission) {
+                        requestMicPermissionOrSettings()
+                    } else {
+                        viewModel.continueFromLastSession()
+                    }
+                },
+                onDeleteFact = { viewModel.deleteMemoryFact(it) },
+                onClearAll = { viewModel.clearMemoryHistory() },
+                onClose = { showHistorySheet = false }
+            )
+        }
     }
 
     if (showDiagnosticsSheet) {
@@ -556,6 +652,8 @@ private fun StudioBackdropGlow(
 private fun StudioTopBar(
     assistantState: AssistantState,
     hasApiKey: Boolean,
+    hasSavedHistory: Boolean,
+    onOpenHistory: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -597,6 +695,40 @@ private fun StudioTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box {
+                IconButton(
+                    onClick = onOpenHistory,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("history_button")
+                        .clip(CircleShape)
+                        .background(
+                            if (hasSavedHistory) ElectricViolet.copy(alpha = 0.20f) else ObsidianCard.copy(alpha = 0.78f)
+                        )
+                        .border(
+                            1.dp,
+                            if (hasSavedHistory) ElectricViolet.copy(alpha = 0.55f) else ObsidianCardBorder,
+                            CircleShape
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = stringResource(R.string.open_history_desc),
+                        tint = if (hasSavedHistory) LavenderGlow else TextSecondary
+                    )
+                }
+                if (hasSavedHistory) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .align(Alignment.TopEnd)
+                            .padding(1.dp)
+                            .clip(CircleShape)
+                            .background(EmeraldOnline)
+                    )
+                }
+            }
+
             IconButton(
                 onClick = onOpenApiKey,
                 modifier = Modifier
@@ -683,6 +815,11 @@ private fun HeroLivePortraitStage(
     emotion: ArushiEmotion,
     micLevel: Float,
     speakerLevel: Float,
+    isCameraActive: Boolean,
+    isFrontCamera: Boolean,
+    onFrameCaptured: (ByteArray) -> Unit,
+    onFlipCamera: () -> Unit,
+    onCloseCamera: () -> Unit,
     onSelectEmotion: (ArushiEmotion) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -692,13 +829,55 @@ private fun HeroLivePortraitStage(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(contentAlignment = Alignment.BottomCenter) {
-            ArushiLivePortrait(
-                assistantState = assistantState,
-                emotion = emotion,
-                micLevel = micLevel,
-                speakerLevel = speakerLevel,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (isCameraActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.92f)
+                ) {
+                    ArushiLiveCameraPreview(
+                        isFrontCamera = isFrontCamera,
+                        onFrameCaptured = onFrameCaptured,
+                        onFlipCamera = onFlipCamera,
+                        onCloseCamera = onCloseCamera,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Compact PiP live animated portrait so Arushi stays visible while watching live camera
+                    Surface(
+                        color = ObsidianDeep.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(
+                            1.5.dp,
+                            when (assistantState) {
+                                AssistantState.SPEAKING -> NeonMagenta
+                                AssistantState.LISTENING -> EmeraldOnline
+                                else -> ElectricViolet.copy(alpha = 0.8f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .size(104.dp)
+                    ) {
+                        ArushiLivePortrait(
+                            assistantState = assistantState,
+                            emotion = emotion,
+                            micLevel = micLevel,
+                            speakerLevel = speakerLevel,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            } else {
+                ArushiLivePortrait(
+                    assistantState = assistantState,
+                    emotion = emotion,
+                    micLevel = micLevel,
+                    speakerLevel = speakerLevel,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             // Frosted mood pill + live state overlay tucked neatly into bottom frame
             Surface(
@@ -712,7 +891,12 @@ private fun HeroLivePortraitStage(
                         else -> Color.White.copy(alpha = 0.14f)
                     }
                 ),
-                modifier = Modifier.padding(bottom = 10.dp)
+                modifier = Modifier
+                    .align(if (isCameraActive) Alignment.BottomStart else Alignment.BottomCenter)
+                    .padding(
+                        start = if (isCameraActive) 12.dp else 0.dp,
+                        bottom = 10.dp
+                    )
             ) {
                 Text(
                     text = when (emotion) {
@@ -720,7 +904,13 @@ private fun HeroLivePortraitStage(
                         ArushiEmotion.ANGRY -> "Annoyed • Angry"
                         ArushiEmotion.HAPPY -> "Playful • Happy"
                         ArushiEmotion.TEASING -> "Sassy • Teasing"
-                        ArushiEmotion.NORMAL -> if (assistantState == AssistantState.SPEAKING) "Speaking Live" else "Live Presence"
+                        ArushiEmotion.NORMAL -> if (isCameraActive) {
+                            "Seeing Camera Live"
+                        } else if (assistantState == AssistantState.SPEAKING) {
+                            "Speaking Live"
+                        } else {
+                            "Live Presence"
+                        }
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = when (emotion) {
@@ -798,6 +988,9 @@ private fun StudioIntelligencePanel(
     transcript: LiveTranscriptSnapshot,
     attachment: ArushiAttachment?,
     isProcessingAttachment: Boolean,
+    savedUserName: String?,
+    lastLeftOff: String?,
+    isCameraActive: Boolean,
     onExplainAttachment: () -> Unit,
     onClearAttachment: () -> Unit
 ) {
@@ -917,19 +1110,27 @@ private fun StudioIntelligencePanel(
 
             val captionText = when {
                 !hasCredentials ->
-                    "Step 1: Add your Gemini API key below so Arushi can hear you, see files, and reply in voice."
+                    "Step 1: Add your Gemini API key below so Arushi can hear you, see camera/files, and reply in voice."
                 assistantState == AssistantState.SPEAKING && transcript.arushiSaid.isNotBlank() ->
                     transcript.arushiSaid
                 transcript.userHeard.isNotBlank() && assistantState == AssistantState.LISTENING ->
                     "\"${transcript.userHeard}\""
+                isCameraActive && assistantState == AssistantState.LISTENING ->
+                    "Live Camera active — show anything to Arushi and ask naturally…"
                 assistantState == AssistantState.LISTENING ->
-                    "Listening — talk naturally or upload a screenshot, photo, or PDF…"
+                    "Listening — talk naturally, open camera, or upload a photo/PDF…"
                 assistantState == AssistantState.CONNECTING ->
                     "Connecting to Arushi on Gemini Live…"
                 assistantState == AssistantState.SPEAKING ->
                     "Arushi is speaking…"
+                !savedUserName.isNullOrBlank() && !lastLeftOff.isNullOrBlank() ->
+                    "Welcome back, $savedUserName! Tap the mic or History to continue where we left off."
+                !savedUserName.isNullOrBlank() ->
+                    "Welcome back, $savedUserName! Arushi remembers our talks — tap mic or camera."
+                !lastLeftOff.isNullOrBlank() ->
+                    "Memory ready — tap the mic or History to continue right where we left off."
                 else ->
-                    "Tap the mic to talk or attach a photo, screenshot, or PDF for Arushi to explain."
+                    "Tap the mic to talk, open live camera, or attach a photo, screenshot, or PDF."
             }
 
             Text(
@@ -1221,9 +1422,11 @@ private fun StudioControlDock(
     assistantState: AssistantState,
     hasCredentials: Boolean,
     hasMicPermission: Boolean,
+    isCameraActive: Boolean,
     micLevel: Float,
     speakerLevel: Float,
     onUploadClick: () -> Unit,
+    onCameraClick: () -> Unit,
     onMicClick: () -> Unit,
     onTestSpeakerClick: () -> Unit
 ) {
@@ -1257,13 +1460,13 @@ private fun StudioControlDock(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(24.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Left: Upload Screenshot / Photo / Image / PDF
+            // 1. Upload Screenshot / Photo / Image / PDF
             IconButton(
                 onClick = onUploadClick,
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(50.dp)
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .background(ObsidianCard.copy(alpha = 0.85f))
@@ -1274,14 +1477,39 @@ private fun StudioControlDock(
                     imageVector = Icons.Rounded.AddPhotoAlternate,
                     contentDescription = stringResource(R.string.upload_media_desc),
                     tint = LavenderGlow,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
-            // Center: Primary Voice Orb
+            // 2. Live Camera Vision toggle
+            IconButton(
+                onClick = onCameraClick,
+                modifier = Modifier
+                    .size(50.dp)
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(
+                        if (isCameraActive) EmeraldOnline.copy(alpha = 0.20f) else ObsidianCard.copy(alpha = 0.85f)
+                    )
+                    .border(
+                        1.dp,
+                        if (isCameraActive) EmeraldOnline.copy(alpha = 0.72f) else ObsidianCardBorder,
+                        CircleShape
+                    )
+                    .testTag("camera_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (isCameraActive) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                    contentDescription = stringResource(R.string.camera_button_desc),
+                    tint = if (isCameraActive) EmeraldOnline else LavenderGlow,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            // 3. Center: Primary Voice Orb
             Box(
                 modifier = Modifier
-                    .size(80.dp + (activePulse * 12f).dp)
+                    .size(78.dp + (activePulse * 12f).dp)
                     .shadow(
                         elevation = 20.dp,
                         shape = CircleShape,
@@ -1304,15 +1532,15 @@ private fun StudioControlDock(
                         stringResource(R.string.mic_button_start)
                     },
                     tint = TextPrimary,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(32.dp)
                 )
             }
 
-            // Right: Speaker Diagnostic Test
+            // 4. Right: Speaker Diagnostic Test
             IconButton(
                 onClick = onTestSpeakerClick,
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(50.dp)
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .background(ObsidianCard.copy(alpha = 0.85f))
@@ -1323,17 +1551,18 @@ private fun StudioControlDock(
                     imageVector = Icons.Rounded.VolumeUp,
                     contentDescription = stringResource(R.string.speaker_test_desc),
                     tint = LavenderGlow,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
 
         Text(
             text = when {
-                !hasCredentials -> "Enter Gemini API key first to talk or analyze files"
+                !hasCredentials -> "Enter Gemini API key first to talk, open camera, or analyze files"
                 !hasMicPermission -> "Tap orb to allow microphone & wake Arushi"
-                isLive -> "Live voice active • Attach Photo/PDF or speak anytime"
-                else -> "Tap orb to talk • Attach Photo, Screenshot or PDF on left"
+                isCameraActive -> "Live Camera active • Arushi sees what you show in real time"
+                isLive -> "Live voice active • Open Camera, attach Photo/PDF, or speak anytime"
+                else -> "Tap orb to talk • Open Camera or attach Photo/PDF on left"
             },
             style = MaterialTheme.typography.bodyMedium,
             color = TextMuted,

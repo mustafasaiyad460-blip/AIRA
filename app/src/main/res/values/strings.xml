@@ -45,4 +45,15 @@
     <string name="voice_service_stop_action">Stop</string>
     <string name="background_restricted_rationale">Background activity is restricted by Android. Tap Settings &gt; Battery &gt; Unrestricted so Arushi stays active while opening other apps.</string>
     <string name="fix_background_button">Battery Settings</string>
+    <string name="open_history_desc">Open memory and chat history</string>
+    <string name="history_sheet_title">Memory &amp; History</string>
+    <string name="history_tab_memories">Memories</string>
+    <string name="history_tab_chats">Chat History</string>
+    <string name="continue_where_left_off">Continue From Here</string>
+    <string name="camera_button_desc">Toggle live camera so Arushi can see and talk about what is in front of you</string>
+    <string name="live_camera_badge">LIVE VISION</string>
+    <string name="flip_camera_desc">Switch front or back camera</string>
+    <string name="close_camera_desc">Turn off live camera</string>
+    <string name="camera_permission_rationale">Allow Camera access so Arushi can see you or whatever you show in live video.</string>
+    <string name="grant_camera_permission">Allow Camera</string>
 </resources>

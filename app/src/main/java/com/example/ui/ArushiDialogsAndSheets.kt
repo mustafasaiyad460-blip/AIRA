@@ -22,9 +22,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -41,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,13 +57,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.audio.PipelineLogEntry
 import com.example.data.ApiKeyRepository
+import com.example.data.memory.ConversationMessageEntity
+import com.example.data.memory.MemoryFactEntity
 import com.example.ui.theme.AmberConnecting
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.ElectricViolet
@@ -69,9 +78,13 @@ import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianCardBorder
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.RoseGlow
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ShareWithArushiSheet(
@@ -401,6 +414,324 @@ fun PipelineDiagnosticsSheet(
                             style = MaterialTheme.typography.labelSmall,
                             color = if (entry.isError) Color(0xFFFCA5A5) else LavenderGlow
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ArushiHistorySheet(
+    messages: List<ConversationMessageEntity>,
+    facts: List<MemoryFactEntity>,
+    lastLeftOff: String?,
+    onContinueFromLast: () -> Unit,
+    onDeleteFact: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onClose: () -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val timeFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US) }
+    val displayFacts = remember(facts) {
+        facts.filter { it.factKey != "last_left_off" }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Brush.linearGradient(listOf(ElectricViolet, NeonMagenta))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.history_sheet_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (messages.isNotEmpty() || facts.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClearAll,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(stringResource(R.string.clear_logs), color = CrimsonError)
+                    }
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_diagnostics_desc),
+                        tint = TextSecondary
+                    )
+                }
+            }
+        }
+
+        // Segmented tabs: Memories | Chat History
+        Surface(
+            color = ObsidianDeep,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(1.dp, ObsidianCardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    "${stringResource(R.string.history_tab_memories)} (${displayFacts.size})",
+                    "${stringResource(R.string.history_tab_chats)} (${messages.size})"
+                ).forEachIndexed { index, label ->
+                    val active = selectedTab == index
+                    Surface(
+                        color = if (active) ElectricViolet.copy(alpha = 0.28f) else Color.Transparent,
+                        shape = RoundedCornerShape(50),
+                        border = if (active) BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.7f)) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(50))
+                            .clickable { selectedTab = index }
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) TextPrimary else TextSecondary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (selectedTab == 0) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (!lastLeftOff.isNullOrBlank()) {
+                    item {
+                        Surface(
+                            color = ElectricViolet.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Psychology,
+                                        contentDescription = null,
+                                        tint = LavenderGlow,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Where We Left Off",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = LavenderGlow
+                                    )
+                                }
+                                Text(
+                                    text = lastLeftOff,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Button(
+                                    onClick = onContinueFromLast,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("continue_last_chat_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.continue_where_left_off))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (displayFacts.isEmpty() && lastLeftOff.isNullOrBlank()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Arushi automatically remembers your name, preferences, reminders, and where you left off across restarts.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextMuted,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(20.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(displayFacts, key = { it.factKey }) { fact ->
+                        Surface(
+                            color = ObsidianCard,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, ObsidianCardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${fact.category.uppercase(Locale.US)} • ${fact.factKey.replace('_', ' ')}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LavenderGlow
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = fact.factValue,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteFact(fact.factKey) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete memory",
+                                        tint = TextMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Surface(
+                color = ObsidianDeep,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ObsidianCardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp)
+            ) {
+                if (messages.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No past conversations saved yet. Talk to Arushi and every turn will stay saved here.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextMuted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(24.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp),
+                        reverseLayout = true,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(messages.asReversed(), key = { it.id }) { msg ->
+                            val isUser = msg.role == "user"
+                            val isArushi = msg.role == "arushi"
+                            val bubbleColor = when {
+                                isUser -> ElectricViolet.copy(alpha = 0.2f)
+                                isArushi -> ObsidianCard
+                                else -> EmeraldOnline.copy(alpha = 0.14f)
+                            }
+                            val speakerLabel = when (msg.role) {
+                                "user" -> "You"
+                                "arushi" -> "Arushi"
+                                "attachment" -> "Shared File"
+                                "action" -> "Action"
+                                else -> msg.role
+                            }
+                            Surface(
+                                color = bubbleColor,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, ObsidianCardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = speakerLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isArushi) RoseGlow else LavenderGlow
+                                        )
+                                        Text(
+                                            text = timeFormat.format(Date(msg.timestamp)),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextMuted
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

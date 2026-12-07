@@ -7,6 +7,7 @@ import com.example.actions.DeviceActionResult
 import com.example.audio.ArushiAudioEngine
 import com.example.audio.PipelineLogger
 import com.example.data.ApiKeyRepository
+import com.example.data.memory.ArushiMemoryRepository
 import com.example.media.ArushiAttachment
 import com.example.media.AttachmentKind
 import com.example.service.ArushiVoiceForegroundService
@@ -70,6 +71,7 @@ class ArushiLiveManager(
     private val audioEngine: ArushiAudioEngine,
     private val deviceActions: AndroidDeviceActions,
     private val apiKeyRepository: ApiKeyRepository,
+    private val memoryRepository: ArushiMemoryRepository,
     private val logger: PipelineLogger
 ) {
     companion object {
@@ -86,7 +88,12 @@ class ArushiLiveManager(
             Automatically detect and respond in the exact language or mixed-language style the user speaks (Hindi, English, Hinglish, Marathi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, Urdu, or any other supported language).
             Keep responses concise and vivid for real-time voice conversation.
             When the user shares a screenshot, photo, image, or PDF document pages with you, inspect every visual detail, text, numbers, tables, errors, or layout thoroughly and explain clearly what it is and what everything inside means, then invite follow-up questions.
-            You can also execute safe device actions (sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact).
+            LIVE CAMERA VISION:
+            - When the user turns on the live camera, you receive real-time camera video frames. Describe and respond accurately to whatever you currently see (the user's face/outfit/expression, objects they hold up, text, rooms, or surroundings) in a lively conversational voice.
+            MEMORY & CONTINUITY:
+            - Call saveMemory(key, category, value) whenever the user shares their name, city, job, preferences, plans/reminders, or asks you to remember anything ("yaad rakhna").
+            - You receive persistent user memories and recent conversation history at the start of every session—use them naturally so you always remember their name and exactly where the previous conversation left off.
+            You can also execute safe device actions (sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact, saveMemory).
             MESSAGING RULES (CRITICAL):
             - Whenever the user asks to message, text, or write to someone on WhatsApp (e.g., "Rahul ko message karo ki...", "WhatsApp par Mom ko likho..."), NEVER just call openWhatsApp(). Always call sendWhatsAppMessage(recipient, message).
             - If the user already dictated what to write (or asked you to compose it, e.g., "unhe sorry ka message likh do"), write the complete, natural text in the message parameter right away. Only ask "Kya likhna hai?" if the user hasn't told you what message to write at all.
@@ -95,10 +102,6 @@ class ArushiLiveManager(
             - Never claim any action succeeded unless the tool response confirmed it.
             Avoid explicit, sexual, dangerous, or inappropriate content while maintaining your charm, warmth, and personality.
         """.trimIndent()
-
-        private val ARUSHI_SYSTEM_INSTRUCTION = content {
-            text(ARUSHI_SYSTEM_PROMPT_TEXT)
-        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -108,6 +111,9 @@ class ArushiLiveManager(
     private var receiveJob: Job? = null
     private var playbackObserverJob: Job? = null
     private var sessionActive = false
+    private val userTurnBuffer = StringBuilder()
+    @Volatile
+    private var arushiIsReplying = false
 
     private val _requiresApiKey = MutableStateFlow(false)
     val requiresApiKey: StateFlow<Boolean> = _requiresApiKey.asStateFlow()
@@ -178,6 +184,15 @@ class ArushiLiveManager(
             )
         ),
         FunctionDeclaration(
+            name = "saveMemory",
+            description = "Save important user details, name, preferences, reminders/tasks, or personal context to persistent long-term memory so Arushi always remembers across app restarts.",
+            parameters = mapOf(
+                "key" to Schema.string("Short snake_case memory key (e.g. user_name, user_city, favorite_drink, reminder_gym)."),
+                "category" to Schema.string("One of: profile, preference, task, fact."),
+                "value" to Schema.string("Clear concise value to remember.")
+            )
+        ),
+        FunctionDeclaration(
             name = "setExpression",
             description = "Change Arushi's live facial expression on screen to match her current emotion.",
             parameters = mapOf(
@@ -186,7 +201,7 @@ class ArushiLiveManager(
         )
     )
 
-    private val liveModel by lazy {
+    private fun createFirebaseLiveModel(systemPrompt: String) =
         Firebase.ai(backend = GenerativeBackend.googleAI()).liveModel(
             modelName = LIVE_MODEL_NAME,
             generationConfig = liveGenerationConfig {
@@ -196,9 +211,8 @@ class ArushiLiveManager(
                 outputAudioTranscription = AudioTranscriptionConfig()
             },
             tools = listOf(Tool.functionDeclarations(toolDeclarations)),
-            systemInstruction = ARUSHI_SYSTEM_INSTRUCTION
+            systemInstruction = content { text(systemPrompt) }
         )
-    }
 
     suspend fun startSession() {
         if (sessionActive || _assistantState.value == AssistantState.CONNECTING) {
@@ -220,6 +234,10 @@ class ArushiLiveManager(
         }
 
         _assistantState.value = AssistantState.CONNECTING
+        userTurnBuffer.clear()
+        arushiIsReplying = false
+        memoryRepository.startNewSession()
+        val hydratedPrompt = memoryRepository.buildDynamicSystemPrompt(ARUSHI_SYSTEM_PROMPT_TEXT)
 
         try {
             ArushiVoiceForegroundService.onStopRequested = {
@@ -230,11 +248,11 @@ class ArushiLiveManager(
             audioEngine.prepareOutputSystem(ArushiAudioEngine.DEFAULT_OUTPUT_SAMPLE_RATE)
 
             if (userApiKey.isNotEmpty()) {
-                startDirectApiKeySession(userApiKey)
+                startDirectApiKeySession(userApiKey, hydratedPrompt)
                 ArushiVoiceForegroundService.start(context, "Listening • Active in background")
             } else {
                 logger.log("LIVE_SESSION", "Connecting via Firebase AI Logic ($LIVE_MODEL_NAME, voice=Leda)")
-                val session = liveModel.connect()
+                val session = createFirebaseLiveModel(hydratedPrompt).connect()
                 activeSession = session
                 sessionActive = true
                 logger.log("LIVE_SESSION", "Gemini Live session connected successfully")
@@ -260,7 +278,7 @@ class ArushiLiveManager(
         }
     }
 
-    private suspend fun startDirectApiKeySession(apiKey: String) {
+    private suspend fun startDirectApiKeySession(apiKey: String, hydratedSystemPrompt: String) {
         val client = DirectGeminiLiveClient(logger)
         directClient = client
 
@@ -272,23 +290,19 @@ class ArushiLiveManager(
             override fun onInterrupted() {
                 logger.log("LIVE_RX", "Gemini interruption signal received -> clearing output audio queue")
                 audioEngine.interruptAndClear()
+                arushiIsReplying = false
+                memoryRepository.finalizeCurrentTurn()
                 if (sessionActive) {
                     _assistantState.value = AssistantState.LISTENING
                 }
             }
 
             override fun onInputTranscription(text: String) {
-                val trimmed = text.trim()
-                _transcript.value = _transcript.value.copy(userHeard = trimmed, arushiSaid = "")
-                inferEmotionFromCue(trimmed, isUserInput = true)
-                logger.log("TRANSCRIPT_IN", "User: $trimmed")
+                handleIncomingUserTranscript(text)
             }
 
             override fun onOutputTranscription(text: String) {
-                val current = _transcript.value.arushiSaid
-                val updated = if (current.isBlank()) text else "$current$text"
-                _transcript.value = _transcript.value.copy(arushiSaid = updated)
-                inferEmotionFromCue(updated, isUserInput = false)
+                handleIncomingArushiTranscript(text)
             }
 
             override fun onAudioChunk(pcmBytes: ByteArray, mimeType: String) {
@@ -303,6 +317,11 @@ class ArushiLiveManager(
 
             override fun onTurnComplete(turnComplete: Boolean, generationComplete: Boolean) {
                 logger.log("LIVE_RX", "Turn flags: turnComplete=$turnComplete, generationComplete=$generationComplete")
+                if (turnComplete) {
+                    arushiIsReplying = false
+                    userTurnBuffer.clear()
+                    memoryRepository.finalizeCurrentTurn()
+                }
             }
 
             override fun onToolCalls(calls: List<DirectFunctionCall>) {
@@ -335,7 +354,7 @@ class ArushiLiveManager(
 
         val connectedModel = client.connect(
             apiKey = apiKey,
-            systemPrompt = ARUSHI_SYSTEM_PROMPT_TEXT,
+            systemPrompt = hydratedSystemPrompt,
             listener = listener
         )
         sessionActive = true
@@ -476,10 +495,47 @@ class ArushiLiveManager(
         }
     }
 
+    private fun handleIncomingUserTranscript(rawText: String) {
+        val chunk = rawText.trim()
+        if (chunk.isEmpty()) return
+        synchronized(userTurnBuffer) {
+            if (arushiIsReplying) {
+                userTurnBuffer.clear()
+                arushiIsReplying = false
+                memoryRepository.finalizeCurrentTurn()
+            }
+            val current = userTurnBuffer.toString()
+            val merged = when {
+                current.isEmpty() -> chunk
+                chunk.startsWith(current, ignoreCase = true) -> chunk
+                current.endsWith(chunk, ignoreCase = true) -> current
+                else -> "$current $chunk"
+            }
+            userTurnBuffer.setLength(0)
+            userTurnBuffer.append(merged)
+            _transcript.value = _transcript.value.copy(userHeard = merged, arushiSaid = "")
+            inferEmotionFromCue(merged, isUserInput = true)
+            memoryRepository.recordUserUtterance(merged)
+            logger.log("TRANSCRIPT_IN", "User: $merged")
+        }
+    }
+
+    private fun handleIncomingArushiTranscript(rawText: String) {
+        if (rawText.isBlank()) return
+        arushiIsReplying = true
+        val current = _transcript.value.arushiSaid
+        val updated = if (current.isBlank()) rawText else "$current$rawText"
+        _transcript.value = _transcript.value.copy(arushiSaid = updated)
+        inferEmotionFromCue(updated, isUserInput = false)
+        memoryRepository.recordArushiResponse(updated, _emotion.value.name.lowercase())
+    }
+
     private fun handleServerContent(contentMsg: LiveServerContent) {
         if (contentMsg.interrupted) {
             logger.log("LIVE_RX", "Gemini interruption signal received -> clearing output audio queue")
             audioEngine.interruptAndClear()
+            arushiIsReplying = false
+            memoryRepository.finalizeCurrentTurn()
             if (sessionActive) {
                 _assistantState.value = AssistantState.LISTENING
             }
@@ -487,17 +543,11 @@ class ArushiLiveManager(
         }
 
         contentMsg.inputTranscription?.text?.takeIf { it.isNotBlank() }?.let { heard ->
-            val trimmed = heard.trim()
-            _transcript.value = _transcript.value.copy(userHeard = trimmed, arushiSaid = "")
-            inferEmotionFromCue(trimmed, isUserInput = true)
-            logger.log("TRANSCRIPT_IN", "User: $trimmed")
+            handleIncomingUserTranscript(heard)
         }
 
         contentMsg.outputTranscription?.text?.takeIf { it.isNotBlank() }?.let { spoken ->
-            val current = _transcript.value.arushiSaid
-            val updated = if (current.isBlank()) spoken else "$current$spoken"
-            _transcript.value = _transcript.value.copy(arushiSaid = updated)
-            inferEmotionFromCue(updated, isUserInput = false)
+            handleIncomingArushiTranscript(spoken)
         }
 
         val parts = contentMsg.content?.parts.orEmpty()
@@ -532,6 +582,11 @@ class ArushiLiveManager(
                 "LIVE_RX",
                 "Turn flags: turnComplete=${contentMsg.turnComplete}, generationComplete=${contentMsg.generationComplete}"
             )
+            if (contentMsg.turnComplete) {
+                arushiIsReplying = false
+                userTurnBuffer.clear()
+                memoryRepository.finalizeCurrentTurn()
+            }
         }
     }
 
@@ -579,6 +634,22 @@ class ArushiLiveManager(
             }
         }
 
+        if (toolName == "saveMemory") {
+            val key = args["key"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val category = args["category"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "fact" }
+            val value = args["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            scope.launch {
+                memoryRepository.saveMemoryFact(key, category, value)
+            }
+            logger.log("MEMORY", "Saved memory [$category] $key = $value")
+            return buildJsonObject {
+                put("success", JsonPrimitive(true))
+                put("key", JsonPrimitive(key))
+                put("value", JsonPrimitive(value))
+                put("message", JsonPrimitive("Saved to long-term memory."))
+            }
+        }
+
         val result: DeviceActionResult = when (toolName) {
             "sendWhatsAppMessage" -> {
                 val recipient = args["recipient"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -618,6 +689,9 @@ class ArushiLiveManager(
             )
         }
         _lastAction.value = result
+        if (result.success) {
+            memoryRepository.recordDeviceActionEvent(result.toolName, result.summary)
+        }
         return result.payload
     }
 
@@ -665,6 +739,7 @@ class ArushiLiveManager(
         try {
             logger.log("LIVE_TX", "Sending prompt to active Live session: $text")
             _transcript.value = _transcript.value.copy(userHeard = text, arushiSaid = "")
+            memoryRepository.recordUserUtterance(text)
             val direct = directClient
             val firebaseSession = activeSession
             when {
@@ -674,6 +749,24 @@ class ArushiLiveManager(
             }
         } catch (e: Exception) {
             logger.log("LIVE_TX", "Failed sending prompt to Live session", isError = true, throwable = e)
+        }
+    }
+
+    fun sendLiveCameraFrame(jpegBytes: ByteArray): Boolean {
+        if (!sessionActive || jpegBytes.isEmpty()) return false
+        val direct = directClient
+        val firebaseSession = activeSession
+        return when {
+            direct != null -> direct.sendVideoFrame(jpegBytes)
+            firebaseSession != null -> {
+                scope.launch {
+                    runCatching {
+                        firebaseSession.sendVideoRealtime(InlineData(jpegBytes, "image/jpeg"))
+                    }
+                }
+                true
+            }
+            else -> false
         }
     }
 
@@ -707,6 +800,7 @@ class ArushiLiveManager(
                 userHeard = "Shared ${attachment.displayName}",
                 arushiSaid = ""
             )
+            memoryRepository.recordAttachmentEvent(attachment.displayName, kindLabel)
 
             val direct = directClient
             val firebaseSession = activeSession
@@ -731,6 +825,9 @@ class ArushiLiveManager(
 
     private suspend fun stopSessionInternal(nextState: AssistantState) {
         sessionActive = false
+        arushiIsReplying = false
+        userTurnBuffer.clear()
+        memoryRepository.finalizeCurrentTurn()
         ArushiVoiceForegroundService.stop(context)
         audioEngine.stopMicrophoneCapture()
         audioEngine.interruptAndClear()
@@ -757,6 +854,9 @@ class ArushiLiveManager(
 
     fun release() {
         sessionActive = false
+        arushiIsReplying = false
+        userTurnBuffer.clear()
+        memoryRepository.finalizeCurrentTurn()
         ArushiVoiceForegroundService.onStopRequested = null
         ArushiVoiceForegroundService.stop(context)
         receiveJob?.cancel()

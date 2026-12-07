@@ -415,6 +415,35 @@ class DirectGeminiLiveClient(
         }
     }
 
+    fun sendVideoFrame(jpegBytes: ByteArray): Boolean {
+        val ws = activeWebSocket ?: return false
+        if (!isOpenAndReady.get() || jpegBytes.isEmpty()) return false
+
+        val encoded = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val payload = if (activeModelName.contains("3.1")) {
+            buildJsonObject {
+                put("realtimeInput", buildJsonObject {
+                    put("video", buildJsonObject {
+                        put("mimeType", JsonPrimitive("image/jpeg"))
+                        put("data", JsonPrimitive(encoded))
+                    })
+                })
+            }
+        } else {
+            buildJsonObject {
+                put("realtimeInput", buildJsonObject {
+                    put("mediaChunks", buildJsonArray {
+                        add(buildJsonObject {
+                            put("mimeType", JsonPrimitive("image/jpeg"))
+                            put("data", JsonPrimitive(encoded))
+                        })
+                    })
+                })
+            }
+        }
+        return ws.send(payload.toString())
+    }
+
     fun sendToolResponses(responses: List<DirectFunctionResponse>): Boolean {
         val ws = activeWebSocket ?: return false
         if (!isOpenAndReady.get()) return false
@@ -557,6 +586,17 @@ class DirectGeminiLiveClient(
                     name = "callContact",
                     description = "Search the user's Android contacts by name (e.g. Mom, Mummy, Dad, Rahul) and open the dialer if exactly one match is found.",
                     params = mapOf("contactName" to "Name of the contact to look up.")
+                )
+            )
+            add(
+                decl(
+                    name = "saveMemory",
+                    description = "Save important user details, name, preferences, reminders/tasks, or personal context to persistent long-term memory so Arushi always remembers across app restarts.",
+                    params = mapOf(
+                        "key" to "Short snake_case memory key (e.g. user_name, user_city, favorite_drink, reminder_gym).",
+                        "category" to "One of: profile, preference, task, fact.",
+                        "value" to "Clear concise value to remember."
+                    )
                 )
             )
             add(
