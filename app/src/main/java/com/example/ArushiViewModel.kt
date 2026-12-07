@@ -1,0 +1,156 @@
+package com.example
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.actions.AndroidDeviceActions
+import com.example.actions.DeviceActionResult
+import com.example.audio.ArushiAudioEngine
+import com.example.audio.PipelineLogEntry
+import com.example.audio.PipelineLogger
+import com.example.live.ArushiLiveManager
+import com.example.live.AssistantState
+import com.example.live.LiveTranscriptSnapshot
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class ArushiViewModel(application: Application) : AndroidViewModel(application) {
+    private val logger = PipelineLogger()
+    private val audioEngine = ArushiAudioEngine(application, logger)
+
+    private val _needsContactsPrompt = MutableStateFlow(false)
+    val needsContactsPrompt: StateFlow<Boolean> = _needsContactsPrompt.asStateFlow()
+
+    private val deviceActions = AndroidDeviceActions(
+        context = application,
+        logger = logger,
+        onRequestContactsPermission = {
+            _needsContactsPrompt.value = true
+        }
+    )
+
+    private val liveManager = ArushiLiveManager(
+        context = application,
+        audioEngine = audioEngine,
+        deviceActions = deviceActions,
+        logger = logger
+    )
+
+    val assistantState: StateFlow<AssistantState> = liveManager.assistantState
+    val emotion: StateFlow<com.example.ui.ArushiEmotion> = liveManager.emotion
+    val errorMessage: StateFlow<String?> = liveManager.errorMessage
+    val transcript: StateFlow<LiveTranscriptSnapshot> = liveManager.transcript
+    val lastAction: StateFlow<DeviceActionResult?> = liveManager.lastAction
+    val micLevel: StateFlow<Float> = audioEngine.micLevel
+    val speakerLevel: StateFlow<Float> = audioEngine.speakerLevel
+    val pipelineLogs: StateFlow<List<PipelineLogEntry>> = logger.logs
+
+    fun setEmotionPreview(emotion: com.example.ui.ArushiEmotion) {
+        liveManager.setEmotionManually(emotion)
+    }
+
+    private val _hasMicPermission = MutableStateFlow(audioEngine.hasRecordPermission())
+    val hasMicPermission: StateFlow<Boolean> = _hasMicPermission.asStateFlow()
+
+    private val _micPermissionDenied = MutableStateFlow(false)
+    val micPermissionDenied: StateFlow<Boolean> = _micPermissionDenied.asStateFlow()
+
+    private val _hasContactsPermission = MutableStateFlow(deviceActions.hasContactsPermission())
+    val hasContactsPermission: StateFlow<Boolean> = _hasContactsPermission.asStateFlow()
+
+    fun refreshPermissions() {
+        _hasMicPermission.value = audioEngine.hasRecordPermission()
+        if (_hasMicPermission.value) {
+            _micPermissionDenied.value = false
+        }
+        _hasContactsPermission.value = deviceActions.hasContactsPermission()
+        if (_hasContactsPermission.value) {
+            _needsContactsPrompt.value = false
+        }
+    }
+
+    fun onMicPermissionResult(granted: Boolean) {
+        _hasMicPermission.value = granted
+        if (granted) {
+            _micPermissionDenied.value = false
+            logger.log("PERMISSION", "Microphone permission granted")
+            startVoiceSession()
+        } else {
+            _micPermissionDenied.value = true
+            logger.log("PERMISSION", "Microphone permission denied", isError = true)
+        }
+    }
+
+    fun onContactsPermissionResult(granted: Boolean) {
+        _hasContactsPermission.value = granted
+        _needsContactsPrompt.value = false
+        if (granted) {
+            logger.log("PERMISSION", "Contacts permission granted")
+        } else {
+            logger.log("PERMISSION", "Contacts permission denied", isError = true)
+        }
+    }
+
+    fun dismissContactsPrompt() {
+        _needsContactsPrompt.value = false
+    }
+
+    fun toggleVoiceSession() {
+        when (assistantState.value) {
+            AssistantState.IDLE, AssistantState.ERROR -> startVoiceSession()
+            AssistantState.CONNECTING, AssistantState.LISTENING, AssistantState.SPEAKING -> stopVoiceSession()
+        }
+    }
+
+    fun startVoiceSession() {
+        refreshPermissions()
+        if (!_hasMicPermission.value) {
+            logger.log("PERMISSION", "Microphone permission required before starting Live session")
+            return
+        }
+        viewModelScope.launch {
+            liveManager.startSession()
+        }
+    }
+
+    fun stopVoiceSession() {
+        viewModelScope.launch {
+            liveManager.stopSession()
+        }
+    }
+
+    fun triggerVoiceHint(promptText: String) {
+        val lower = promptText.lowercase()
+        when {
+            "cute" in lower || "blush" in lower || "sharma" in lower ->
+                liveManager.setEmotionManually(com.example.ui.ArushiEmotion.SHY)
+            "gussa" in lower || "angry" in lower ->
+                liveManager.setEmotionManually(com.example.ui.ArushiEmotion.ANGRY)
+        }
+        val state = assistantState.value
+        if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
+            viewModelScope.launch {
+                liveManager.sendQuickVoiceHintPrompt(promptText)
+            }
+        } else if (state == AssistantState.IDLE || state == AssistantState.ERROR) {
+            startVoiceSession()
+        }
+    }
+
+    fun testSpeaker440Hz() {
+        viewModelScope.launch {
+            audioEngine.playDiagnosticTone440Hz()
+        }
+    }
+
+    fun clearLogs() {
+        logger.clear()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        liveManager.release()
+    }
+}
