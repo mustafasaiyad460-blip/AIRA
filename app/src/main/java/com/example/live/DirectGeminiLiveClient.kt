@@ -507,8 +507,28 @@ class DirectGeminiLiveClient(
         return buildJsonArray {
             add(
                 decl(
+                    name = "sendWhatsAppMessage",
+                    description = "Open a specific person's WhatsApp chat and write/pre-fill the complete message text inside WhatsApp so the user can review and tap Send. ALWAYS use this (NOT openWhatsApp) whenever the user asks to message, text, or write something to someone on WhatsApp.",
+                    params = mapOf(
+                        "recipient" to "Contact name (e.g. Rahul, Mom, Ammi) or phone number. Leave empty only if the user didn't name a recipient.",
+                        "message" to "The complete message text to write in WhatsApp, in the exact language or style the user requested."
+                    )
+                )
+            )
+            add(
+                decl(
+                    name = "sendSmsMessage",
+                    description = "Open the Android Messages/SMS app for a contact or phone number with the full message text pre-filled.",
+                    params = mapOf(
+                        "recipient" to "Contact name or phone number.",
+                        "message" to "The complete SMS text to write."
+                    )
+                )
+            )
+            add(
+                decl(
                     name = "openWhatsApp",
-                    description = "Open WhatsApp on the user's Android device. Use for requests like 'Open WhatsApp', 'WhatsApp kholo', or 'WhatsApp chalao'."
+                    description = "ONLY open the main WhatsApp app screen when the user does NOT ask to message anyone (e.g. just 'WhatsApp kholo'). If the user wants to message or write to someone, use sendWhatsAppMessage instead."
                 )
             )
             add(

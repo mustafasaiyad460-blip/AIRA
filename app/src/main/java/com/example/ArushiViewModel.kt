@@ -1,7 +1,10 @@
 package com.example
 
+import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.actions.AndroidDeviceActions
@@ -192,6 +195,15 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val _hasContactsPermission = MutableStateFlow(deviceActions.hasContactsPermission())
     val hasContactsPermission: StateFlow<Boolean> = _hasContactsPermission.asStateFlow()
 
+    private val _isBackgroundRestricted = MutableStateFlow(checkBackgroundRestricted())
+    val isBackgroundRestricted: StateFlow<Boolean> = _isBackgroundRestricted.asStateFlow()
+
+    private fun checkBackgroundRestricted(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        val am = getApplication<Application>().getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        return am?.isBackgroundRestricted == true
+    }
+
     fun refreshPermissions() {
         _hasMicPermission.value = audioEngine.hasRecordPermission()
         if (_hasMicPermission.value) {
@@ -200,7 +212,9 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         _hasContactsPermission.value = deviceActions.hasContactsPermission()
         if (_hasContactsPermission.value) {
             _needsContactsPrompt.value = false
+            liveManager.resumePendingContactAction()
         }
+        _isBackgroundRestricted.value = checkBackgroundRestricted()
     }
 
     fun onMicPermissionResult(granted: Boolean, permanentlyDenied: Boolean = false) {
@@ -232,6 +246,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         _needsContactsPrompt.value = false
         if (granted) {
             logger.log("PERMISSION", "Contacts permission granted")
+            liveManager.resumePendingContactAction()
         } else {
             logger.log("PERMISSION", "Contacts permission not granted by user", isError = false)
         }

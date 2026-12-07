@@ -13,13 +13,14 @@
     <string name="grant_mic_permission">Allow Microphone</string>
     <string name="grant_contacts_permission">Allow Contacts</string>
     <string name="mic_permission_rationale">Arushi needs microphone access to hear your voice in real time.</string>
-    <string name="contacts_permission_rationale">Allow Contacts access so Arushi can look up people when you ask to call someone.</string>
+    <string name="contacts_permission_rationale">Allow Contacts access so Arushi can look up people when you ask to call or message someone.</string>
     <string name="arushi_portrait_desc">Arushi AI voice assistant portrait</string>
     <string name="close_diagnostics_desc">Close diagnostics panel</string>
     <string name="clear_logs">Clear</string>
     <string name="speaker_test_desc">Play 440Hz speaker diagnostic tone</string>
     <string name="open_diagnostics_desc">Open audio pipeline logs</string>
     <string name="hint_whatsapp">\"WhatsApp kholo\"</string>
+    <string name="hint_whatsapp_msg">\"Message on WhatsApp\"</string>
     <string name="hint_call_mom">\"Call Mom\"</string>
     <string name="hint_shy">\"Tum bahut cute ho\"</string>
     <string name="hint_angry">\"Mujhse gussa ho?\"</string>
@@ -38,4 +39,10 @@
     <string name="pick_pdf_sub">Read &amp; explain bills, reports, forms or pages</string>
     <string name="explain_attachment">Explain</string>
     <string name="clear_attachment_desc">Remove attachment</string>
+    <string name="voice_service_channel_name">Arushi Live Voice</string>
+    <string name="voice_service_channel_desc">Keeps Arushi listening and replying smoothly while switching to WhatsApp or other apps.</string>
+    <string name="voice_service_notif_title">Arushi Live Voice Active</string>
+    <string name="voice_service_stop_action">Stop</string>
+    <string name="background_restricted_rationale">Background activity is restricted by Android. Tap Settings &gt; Battery &gt; Unrestricted so Arushi stays active while opening other apps.</string>
+    <string name="fix_background_button">Battery Settings</string>
 </resources>

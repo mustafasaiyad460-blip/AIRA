@@ -55,6 +55,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Description
@@ -142,6 +143,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val micPermissionPermanentlyDenied by viewModel.micPermissionPermanentlyDenied.collectAsStateWithLifecycle()
     val hasContactsPermission by viewModel.hasContactsPermission.collectAsStateWithLifecycle()
     val needsContactsPrompt by viewModel.needsContactsPrompt.collectAsStateWithLifecycle()
+    val isBackgroundRestricted by viewModel.isBackgroundRestricted.collectAsStateWithLifecycle()
     val logs by viewModel.pipelineLogs.collectAsStateWithLifecycle()
     val savedApiKey by viewModel.savedApiKey.collectAsStateWithLifecycle()
     val isApiKeyLoaded by viewModel.isApiKeyLoaded.collectAsStateWithLifecycle()
@@ -327,6 +329,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             micPermissionPermanentlyDenied = micPermissionPermanentlyDenied,
                             hasContactsPermission = hasContactsPermission,
                             needsContactsPrompt = needsContactsPrompt,
+                            isBackgroundRestricted = isBackgroundRestricted,
                             errorMessage = errorMessage,
                             lastAction = lastAction,
                             onOpenApiKey = { viewModel.openApiKeyDialog() },
@@ -418,6 +421,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             micPermissionPermanentlyDenied = micPermissionPermanentlyDenied,
                             hasContactsPermission = hasContactsPermission,
                             needsContactsPrompt = needsContactsPrompt,
+                            isBackgroundRestricted = isBackgroundRestricted,
                             errorMessage = errorMessage,
                             lastAction = lastAction,
                             onOpenApiKey = { viewModel.openApiKeyDialog() },
@@ -948,6 +952,7 @@ private fun StudioAlertStrip(
     micPermissionPermanentlyDenied: Boolean,
     hasContactsPermission: Boolean,
     needsContactsPrompt: Boolean,
+    isBackgroundRestricted: Boolean,
     errorMessage: String?,
     lastAction: DeviceActionResult?,
     onOpenApiKey: () -> Unit,
@@ -1062,6 +1067,39 @@ private fun StudioAlertStrip(
             }
         }
 
+        AnimatedVisibility(visible = isBackgroundRestricted, enter = fadeIn(), exit = fadeOut()) {
+            Surface(
+                color = ObsidianCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, AmberConnecting.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(imageVector = Icons.Rounded.ErrorOutline, contentDescription = null, tint = AmberConnecting)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.background_restricted_rationale),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = onOpenAppSettings,
+                        colors = ButtonDefaults.buttonColors(containerColor = AmberConnecting, contentColor = ObsidianDeep),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("fix_background_button")
+                    ) {
+                        Text(stringResource(R.string.fix_background_button))
+                    }
+                }
+            }
+        }
+
         AnimatedVisibility(visible = lastAction != null, enter = fadeIn(), exit = fadeOut()) {
             lastAction?.let { action ->
                 val accent = if (action.success) EmeraldOnline else AmberConnecting
@@ -1077,10 +1115,10 @@ private fun StudioAlertStrip(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = if (action.toolName.contains("Call", ignoreCase = true)) {
-                                Icons.Rounded.Call
-                            } else {
-                                Icons.Rounded.AutoAwesome
+                            imageVector = when {
+                                action.toolName.contains("Call", ignoreCase = true) -> Icons.Rounded.Call
+                                action.toolName.contains("Message", ignoreCase = true) -> Icons.Rounded.ChatBubbleOutline
+                                else -> Icons.Rounded.AutoAwesome
                             },
                             contentDescription = null,
                             tint = accent,
@@ -1090,7 +1128,7 @@ private fun StudioAlertStrip(
                             text = "${action.toolName}: ${action.summary}",
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1145,6 +1183,7 @@ private fun QuickPromptsCarousel(
         if (hasAttachment) {
             add("Explain what this is" to "__EXPLAIN_ATTACHMENT__")
         }
+        add(stringResource(R.string.hint_whatsapp_msg) to "Mom ko WhatsApp pe message likho ki main ghar pahunch kar call karunga")
         add(stringResource(R.string.hint_shy) to "Tum bahut cute ho")
         add(stringResource(R.string.hint_angry) to "Mujhse gussa ho?")
         add(stringResource(R.string.hint_whatsapp) to "WhatsApp kholo")

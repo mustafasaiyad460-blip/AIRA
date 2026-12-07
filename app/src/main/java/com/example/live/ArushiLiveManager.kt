@@ -9,6 +9,7 @@ import com.example.audio.PipelineLogger
 import com.example.data.ApiKeyRepository
 import com.example.media.ArushiAttachment
 import com.example.media.AttachmentKind
+import com.example.service.ArushiVoiceForegroundService
 import com.example.ui.ArushiEmotion
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -85,7 +86,13 @@ class ArushiLiveManager(
             Automatically detect and respond in the exact language or mixed-language style the user speaks (Hindi, English, Hinglish, Marathi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, Urdu, or any other supported language).
             Keep responses concise and vivid for real-time voice conversation.
             When the user shares a screenshot, photo, image, or PDF document pages with you, inspect every visual detail, text, numbers, tables, errors, or layout thoroughly and explain clearly what it is and what everything inside means, then invite follow-up questions.
-            You can also execute safe device actions (openWhatsApp, openApp, openUrl, makeCall, callContact). Never claim an action succeeded unless the tool response confirmed it.
+            You can also execute safe device actions (sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact).
+            MESSAGING RULES (CRITICAL):
+            - Whenever the user asks to message, text, or write to someone on WhatsApp (e.g., "Rahul ko message karo ki...", "WhatsApp par Mom ko likho..."), NEVER just call openWhatsApp(). Always call sendWhatsAppMessage(recipient, message).
+            - If the user already dictated what to write (or asked you to compose it, e.g., "unhe sorry ka message likh do"), write the complete, natural text in the message parameter right away. Only ask "Kya likhna hai?" if the user hasn't told you what message to write at all.
+            - Use sendSmsMessage(recipient, message) when the user explicitly asks for an SMS / normal text message.
+            - Once sendWhatsAppMessage or sendSmsMessage opens the chat with the message written, tell the user clearly that you opened the chat and wrote the message for them so they just need to tap Send (never falsely claim it was sent without tapping Send).
+            - Never claim any action succeeded unless the tool response confirmed it.
             Avoid explicit, sexual, dangerous, or inappropriate content while maintaining your charm, warmth, and personality.
         """.trimIndent()
 
@@ -122,8 +129,24 @@ class ArushiLiveManager(
 
     private val toolDeclarations = listOf(
         FunctionDeclaration(
+            name = "sendWhatsAppMessage",
+            description = "Open a specific person's WhatsApp chat and write/pre-fill the complete message text inside WhatsApp so the user can review and tap Send. ALWAYS use this (NOT openWhatsApp) whenever the user asks to message, text, or write to someone on WhatsApp.",
+            parameters = mapOf(
+                "recipient" to Schema.string("Contact name (e.g. Rahul, Mom, Ammi) or phone number. Empty string only if no recipient was named."),
+                "message" to Schema.string("The complete message text to write in WhatsApp, in the exact language or style requested.")
+            )
+        ),
+        FunctionDeclaration(
+            name = "sendSmsMessage",
+            description = "Open the Android Messages/SMS app for a contact or phone number with the full message text pre-filled.",
+            parameters = mapOf(
+                "recipient" to Schema.string("Contact name or phone number."),
+                "message" to Schema.string("The complete SMS text to write.")
+            )
+        ),
+        FunctionDeclaration(
             name = "openWhatsApp",
-            description = "Open WhatsApp on the user's Android device. Use for requests like 'Open WhatsApp', 'WhatsApp kholo', or 'WhatsApp chalao'.",
+            description = "ONLY open the main WhatsApp app screen when the user does NOT ask to message anyone (e.g. just 'WhatsApp kholo'). Use sendWhatsAppMessage when messaging someone.",
             parameters = emptyMap()
         ),
         FunctionDeclaration(
@@ -199,10 +222,16 @@ class ArushiLiveManager(
         _assistantState.value = AssistantState.CONNECTING
 
         try {
+            ArushiVoiceForegroundService.onStopRequested = {
+                scope.launch {
+                    stopSessionInternal(AssistantState.IDLE)
+                }
+            }
             audioEngine.prepareOutputSystem(ArushiAudioEngine.DEFAULT_OUTPUT_SAMPLE_RATE)
 
             if (userApiKey.isNotEmpty()) {
                 startDirectApiKeySession(userApiKey)
+                ArushiVoiceForegroundService.start(context, "Listening • Active in background")
             } else {
                 logger.log("LIVE_SESSION", "Connecting via Firebase AI Logic ($LIVE_MODEL_NAME, voice=Leda)")
                 val session = liveModel.connect()
@@ -210,6 +239,7 @@ class ArushiLiveManager(
                 sessionActive = true
                 logger.log("LIVE_SESSION", "Gemini Live session connected successfully")
 
+                ArushiVoiceForegroundService.start(context, "Listening • Active in background")
                 observePlaybackState()
                 startReceivingMessages(session)
 
@@ -220,6 +250,7 @@ class ArushiLiveManager(
             throw e
         } catch (e: Exception) {
             logger.log("LIVE_SESSION", "Failed to start Gemini Live session", isError = true, throwable = e)
+            ArushiVoiceForegroundService.stop(context)
             sessionActive = false
             activeSession = null
             directClient?.close()
@@ -549,6 +580,16 @@ class ArushiLiveManager(
         }
 
         val result: DeviceActionResult = when (toolName) {
+            "sendWhatsAppMessage" -> {
+                val recipient = args["recipient"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val message = args["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                deviceActions.sendWhatsAppMessage(recipient, message)
+            }
+            "sendSmsMessage" -> {
+                val recipient = args["recipient"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val message = args["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                deviceActions.sendSmsMessage(recipient, message)
+            }
             "openWhatsApp" -> deviceActions.openWhatsApp()
             "openApp" -> {
                 val appName = args["appName"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -578,6 +619,11 @@ class ArushiLiveManager(
         }
         _lastAction.value = result
         return result.payload
+    }
+
+    fun resumePendingContactAction() {
+        val result = deviceActions.resumePendingContactAction() ?: return
+        _lastAction.value = result
     }
 
     fun setEmotionManually(emotion: ArushiEmotion) {
@@ -685,6 +731,7 @@ class ArushiLiveManager(
 
     private suspend fun stopSessionInternal(nextState: AssistantState) {
         sessionActive = false
+        ArushiVoiceForegroundService.stop(context)
         audioEngine.stopMicrophoneCapture()
         audioEngine.interruptAndClear()
         receiveJob?.cancel()
@@ -710,6 +757,8 @@ class ArushiLiveManager(
 
     fun release() {
         sessionActive = false
+        ArushiVoiceForegroundService.onStopRequested = null
+        ArushiVoiceForegroundService.stop(context)
         receiveJob?.cancel()
         playbackObserverJob?.cancel()
         directClient?.close()
