@@ -68,20 +68,24 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ArushiViewModel
 import com.example.audio.VoiceGateMode
 import com.example.audio.VoiceGateSnapshot
-import com.example.data.AssistantPersona
 import com.example.live.AssistantState
 import com.example.live.LiveTranscriptSnapshot
-import com.example.ui.theme.AlmightyCrimson
 import com.example.ui.theme.AmberConnecting
 import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.LocalPersonaPalette
+import com.example.ui.theme.LavenderGlow
+import com.example.ui.theme.NeonViolet
+import com.example.ui.theme.ObsidianCardBorder
+import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.RoseGlow
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArushiScreen(viewModel: ArushiViewModel) {
-    val palette = LocalPersonaPalette.current
-    val activePersona by viewModel.activePersona.collectAsStateWithLifecycle()
     val assistantState by viewModel.assistantState.collectAsStateWithLifecycle()
     val emotion by viewModel.emotion.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
@@ -102,8 +106,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val isBackgroundRestricted by viewModel.isBackgroundRestricted.collectAsStateWithLifecycle()
     val logs by viewModel.pipelineLogs.collectAsStateWithLifecycle()
     val savedApiKey by viewModel.savedApiKey.collectAsStateWithLifecycle()
-    val savedElevenLabsKey by viewModel.savedElevenLabsApiKey.collectAsStateWithLifecycle()
-    val savedVoiceId by viewModel.savedElevenLabsVoiceId.collectAsStateWithLifecycle()
     val isApiKeyLoaded by viewModel.isApiKeyLoaded.collectAsStateWithLifecycle()
     val showApiKeyDialog by viewModel.showApiKeyDialog.collectAsStateWithLifecycle()
     val currentAttachment by viewModel.currentAttachment.collectAsStateWithLifecycle()
@@ -125,7 +127,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val needsApiKeyCard = isApiKeyLoaded && !hasCredentials
     val hasSavedHistory = conversationHistory.isNotEmpty() || memoryFacts.isNotEmpty()
 
-    var selectedTab by remember { mutableStateOf(YhwachTab.HOME) }
+    var selectedTab by remember { mutableStateOf(ArushiTab.HOME) }
     var messageInput by remember { mutableStateOf("") }
     var voiceBannerDismissed by remember { mutableStateOf(false) }
 
@@ -140,8 +142,8 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     var showHistorySheet by remember { mutableStateOf(false) }
     var showVoiceIdSheet by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = selectedTab != YhwachTab.HOME) {
-        selectedTab = YhwachTab.HOME
+    BackHandler(enabled = selectedTab != ArushiTab.HOME) {
+        selectedTab = ArushiTab.HOME
     }
 
     val context = LocalContext.current
@@ -262,11 +264,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(palette.backgroundDeep, palette.surface, palette.backgroundDeep)
+                    colors = listOf(ObsidianDeep, ObsidianSurface, ObsidianDeep)
                 )
             )
     ) {
-        SovereignBackdropGlow(assistantState = assistantState, emotion = emotion)
+        ArushiBackdropGlow(assistantState = assistantState, emotion = emotion)
 
         BoxWithConstraints(
             modifier = Modifier
@@ -277,8 +279,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
             val isWideLayout = maxWidth >= 700.dp
 
             val alertsBlock: @Composable () -> Unit = {
-                YhwachAlertBannerStrip(
-                    activePersona = activePersona,
+                ArushiAlertBannerStrip(
                     needsApiKeyCard = needsApiKeyCard,
                     hasMicPermission = hasMicPermission,
                     micPermissionPermanentlyDenied = micPermissionPermanentlyDenied,
@@ -315,12 +316,10 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    YhwachLeftSidebar(
-                        activePersona = activePersona,
+                    ArushiLeftSidebar(
                         selectedTab = selectedTab,
                         assistantState = assistantState,
                         hasCredentials = hasCredentials,
-                        onSelectPersona = { viewModel.selectPersona(it) },
                         onSelectTab = { selectedTab = it },
                         onOpenDiagnostics = { showDiagnosticsSheet = true }
                     )
@@ -337,14 +336,13 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                 .fillMaxWidth()
                         ) {
                             when (selectedTab) {
-                                YhwachTab.HOME -> {
+                                ArushiTab.HOME -> {
                                     Row(
                                         modifier = Modifier.fillMaxSize(),
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
                                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                            YhwachHeroStage(
-                                                activePersona = activePersona,
+                                            ArushiHeroStage(
                                                 assistantState = assistantState,
                                                 emotion = emotion,
                                                 micLevel = micLevel,
@@ -375,19 +373,19 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 .verticalScroll(rememberScrollState()),
                                             verticalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            YhwachQuickActionsPanel(
-                                                onAskAnything = { selectedTab = YhwachTab.CHAT },
-                                                onSetTask = { selectedTab = YhwachTab.TASKS },
+                                            ArushiQuickActionsPanel(
+                                                onAskAnything = { selectedTab = ArushiTab.CHAT },
+                                                onSetTask = { selectedTab = ArushiTab.TASKS },
                                                 onExplainSomething = { showShareMediaSheet = true },
-                                                onSummonCompanion = {
-                                                    selectedTab = YhwachTab.COMPANION
+                                                onOpenCompanion = {
+                                                    selectedTab = ArushiTab.COMPANION
                                                     if (!isCameraActive && hasCameraPermission) {
                                                         viewModel.toggleCamera()
                                                     }
                                                 },
                                                 onJustTalk = onPrimaryMicClick
                                             )
-                                            YhwachPersonalityPanel(activePersona = activePersona)
+                                            ArushiPersonalityPanel()
                                         }
                                     }
                                 }
@@ -398,8 +396,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                     ) {
                                         alertsBlock()
                                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                            YhwachSecondaryTabContent(
-                                                activePersona = activePersona,
+                                            ArushiSecondaryTabContent(
                                                 tab = selectedTab,
                                                 viewModel = viewModel,
                                                 assistantState = assistantState,
@@ -414,8 +411,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 savedUserName = savedUserName,
                                                 lastLeftOff = lastLeftOff,
                                                 savedGeminiKey = savedApiKey,
-                                                savedElevenLabsKey = savedElevenLabsKey,
-                                                savedVoiceId = savedVoiceId,
                                                 voiceProfile = voiceProfile,
                                                 hasMicPermission = hasMicPermission,
                                                 hasCameraPermission = hasCameraPermission,
@@ -441,8 +436,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             }
                         }
 
-                        YhwachCommandBar(
-                            activePersona = activePersona,
+                        ArushiCommandBar(
                             messageText = messageInput,
                             onMessageChange = { messageInput = it },
                             onSendMessage = onSendTypedMessage,
@@ -464,13 +458,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    YhwachCompactTopBar(
-                        activePersona = activePersona,
+                    ArushiCompactTopBar(
                         selectedTab = selectedTab,
                         assistantState = assistantState,
                         hasCredentials = hasCredentials,
                         hasSavedHistory = hasSavedHistory,
-                        onSelectPersona = { viewModel.selectPersona(it) },
                         onSelectTab = { selectedTab = it },
                         onOpenHistory = { showHistorySheet = true },
                         onOpenApiKey = { viewModel.openApiKeyDialog() }
@@ -482,15 +474,14 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             .fillMaxWidth()
                     ) {
                         when (selectedTab) {
-                            YhwachTab.HOME -> {
+                            ArushiTab.HOME -> {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(rememberScrollState()),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    YhwachHeroStage(
-                                        activePersona = activePersona,
+                                    ArushiHeroStage(
                                         assistantState = assistantState,
                                         emotion = emotion,
                                         micLevel = micLevel,
@@ -510,12 +501,12 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
 
                                     alertsBlock()
 
-                                    YhwachQuickActionsPanel(
-                                        onAskAnything = { selectedTab = YhwachTab.CHAT },
-                                        onSetTask = { selectedTab = YhwachTab.TASKS },
+                                    ArushiQuickActionsPanel(
+                                        onAskAnything = { selectedTab = ArushiTab.CHAT },
+                                        onSetTask = { selectedTab = ArushiTab.TASKS },
                                         onExplainSomething = { showShareMediaSheet = true },
-                                        onSummonCompanion = {
-                                            selectedTab = YhwachTab.COMPANION
+                                        onOpenCompanion = {
+                                            selectedTab = ArushiTab.COMPANION
                                             if (!isCameraActive && hasCameraPermission) {
                                                 viewModel.toggleCamera()
                                             }
@@ -524,8 +515,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                         modifier = Modifier.fillMaxWidth()
                                     )
 
-                                    YhwachPersonalityPanel(
-                                        activePersona = activePersona,
+                                    ArushiPersonalityPanel(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
@@ -538,8 +528,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                 ) {
                                     alertsBlock()
                                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                        YhwachSecondaryTabContent(
-                                            activePersona = activePersona,
+                                        ArushiSecondaryTabContent(
                                             tab = selectedTab,
                                             viewModel = viewModel,
                                             assistantState = assistantState,
@@ -554,8 +543,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                             savedUserName = savedUserName,
                                             lastLeftOff = lastLeftOff,
                                             savedGeminiKey = savedApiKey,
-                                            savedElevenLabsKey = savedElevenLabsKey,
-                                            savedVoiceId = savedVoiceId,
                                             voiceProfile = voiceProfile,
                                             hasMicPermission = hasMicPermission,
                                             hasCameraPermission = hasCameraPermission,
@@ -581,8 +568,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         }
                     }
 
-                    YhwachCommandBar(
-                        activePersona = activePersona,
+                    ArushiCommandBar(
                         messageText = messageInput,
                         onMessageChange = { messageInput = it },
                         onSendMessage = onSendTypedMessage,
@@ -607,11 +593,10 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         ModalBottomSheet(
             onDismissRequest = { showShareMediaSheet = false },
             sheetState = sheetState,
-            containerColor = palette.surface,
-            contentColor = palette.textPrimary
+            containerColor = ObsidianSurface,
+            contentColor = TextPrimary
         ) {
             ShareWithArushiSheet(
-                activePersona = activePersona,
                 onPickImageOrScreenshot = {
                     showShareMediaSheet = false
                     photoPickerLauncher.launch(
@@ -630,22 +615,14 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     if (showApiKeyDialog) {
         ApiKeySetupDialog(
             currentGeminiKey = savedApiKey,
-            currentElevenLabsKey = savedElevenLabsKey,
-            currentVoiceId = savedVoiceId,
             onDismiss = { viewModel.dismissApiKeyDialog() },
-            onSaveConfig = { geminiKey, elevenKey, voiceId, connectAfter ->
-                viewModel.saveElevenLabsConfig(elevenKey, voiceId)
-                if (geminiKey.trim().isNotEmpty()) {
-                    viewModel.saveApiKey(geminiKey, connectAfterSave = connectAfter)
-                    if (connectAfter && !hasMicPermission) {
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                } else {
-                    viewModel.dismissApiKeyDialog()
+            onSaveKey = { geminiKey, connectAfter ->
+                viewModel.saveApiKey(geminiKey, connectAfterSave = connectAfter)
+                if (connectAfter && !hasMicPermission) {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
-            onClearGeminiKey = { viewModel.clearApiKey() },
-            onClearElevenLabsKey = { viewModel.clearElevenLabsApiKey() }
+            onClearGeminiKey = { viewModel.clearApiKey() }
         )
     }
 
@@ -654,11 +631,10 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         ModalBottomSheet(
             onDismissRequest = { showHistorySheet = false },
             sheetState = sheetState,
-            containerColor = palette.surface,
-            contentColor = palette.textPrimary
+            containerColor = ObsidianSurface,
+            contentColor = TextPrimary
         ) {
             ArushiHistorySheet(
-                activePersona = activePersona,
                 messages = conversationHistory,
                 facts = memoryFacts,
                 lastLeftOff = lastLeftOff,
@@ -683,11 +659,10 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                 showVoiceIdSheet = false
             },
             sheetState = sheetState,
-            containerColor = palette.surface,
-            contentColor = palette.textPrimary
+            containerColor = ObsidianSurface,
+            contentColor = TextPrimary
         ) {
             VoiceIdShieldSheet(
-                activePersona = activePersona,
                 voiceProfile = voiceProfile,
                 enrollmentState = voiceEnrollmentState,
                 hasMicPermission = hasMicPermission,
@@ -713,8 +688,8 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         ModalBottomSheet(
             onDismissRequest = { showDiagnosticsSheet = false },
             sheetState = sheetState,
-            containerColor = palette.surface,
-            contentColor = palette.textPrimary
+            containerColor = ObsidianSurface,
+            contentColor = TextPrimary
         ) {
             PipelineDiagnosticsSheet(
                 logs = logs,
@@ -727,8 +702,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
 }
 
 @Composable
-private fun YhwachHeroStage(
-    activePersona: AssistantPersona,
+private fun ArushiHeroStage(
     assistantState: AssistantState,
     emotion: ArushiEmotion,
     micLevel: Float,
@@ -743,11 +717,10 @@ private fun YhwachHeroStage(
     onSelectEmotion: (ArushiEmotion) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
-            .background(palette.backgroundDeep)
+            .background(ObsidianDeep)
     ) {
         if (isCameraActive) {
             ArushiLiveCameraPreview(
@@ -758,9 +731,9 @@ private fun YhwachHeroStage(
                 modifier = Modifier.fillMaxSize()
             )
             Surface(
-                color = palette.backgroundDeep.copy(alpha = 0.90f),
+                color = ObsidianDeep.copy(alpha = 0.90f),
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.5.dp, palette.primaryAccent),
+                border = BorderStroke(1.5.dp, ElectricViolet),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(12.dp)
@@ -771,7 +744,6 @@ private fun YhwachHeroStage(
                     emotion = emotion,
                     micLevel = micLevel,
                     speakerLevel = speakerLevel,
-                    persona = activePersona,
                     edgeVignette = false,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -782,12 +754,10 @@ private fun YhwachHeroStage(
                 emotion = emotion,
                 micLevel = micLevel,
                 speakerLevel = speakerLevel,
-                persona = activePersona,
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        // Bottom overlay stack: Arushi expression quick-chips (when in Arushi mode) + Live Transcript
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -795,11 +765,11 @@ private fun YhwachHeroStage(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (activePersona == AssistantPersona.ARUSHI && !isCameraActive) {
+            if (!isCameraActive) {
                 Surface(
-                    color = palette.backgroundDeep.copy(alpha = 0.72f),
+                    color = ObsidianDeep.copy(alpha = 0.72f),
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, palette.cardBorder.copy(alpha = 0.85f))
+                    border = BorderStroke(1.dp, ObsidianCardBorder.copy(alpha = 0.85f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -813,7 +783,7 @@ private fun YhwachHeroStage(
                             val selected = emotion == mood ||
                                 (mood == ArushiEmotion.NORMAL && (emotion == ArushiEmotion.HAPPY || emotion == ArushiEmotion.TEASING))
                             Surface(
-                                color = if (selected) palette.primaryAccent.copy(alpha = 0.30f) else Color.Transparent,
+                                color = if (selected) ElectricViolet.copy(alpha = 0.30f) else Color.Transparent,
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
@@ -822,7 +792,7 @@ private fun YhwachHeroStage(
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) palette.textPrimary else palette.textSecondary,
+                                    color = if (selected) TextPrimary else TextSecondary,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -848,9 +818,9 @@ private fun YhwachHeroStage(
 
             if (!liveOverlayText.isNullOrBlank()) {
                 Surface(
-                    color = palette.backgroundDeep.copy(alpha = 0.78f),
+                    color = ObsidianDeep.copy(alpha = 0.78f),
                     shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, palette.dimAccent.copy(alpha = 0.75f))
+                    border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.75f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -868,7 +838,7 @@ private fun YhwachHeroStage(
                                 tint = if (voiceGateState.mode == VoiceGateMode.BLOCKED_OTHER_SPEAKER) {
                                     CrimsonError
                                 } else {
-                                    palette.brightAccent
+                                    LavenderGlow
                                 },
                                 modifier = Modifier.size(16.dp)
                             )
@@ -876,7 +846,7 @@ private fun YhwachHeroStage(
                         Text(
                             text = liveOverlayText,
                             style = MaterialTheme.typography.bodySmall,
-                            color = palette.textPrimary,
+                            color = TextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -888,9 +858,8 @@ private fun YhwachHeroStage(
 }
 
 @Composable
-private fun YhwachSecondaryTabContent(
-    activePersona: AssistantPersona,
-    tab: YhwachTab,
+private fun ArushiSecondaryTabContent(
+    tab: ArushiTab,
     viewModel: ArushiViewModel,
     assistantState: AssistantState,
     emotion: ArushiEmotion,
@@ -904,8 +873,6 @@ private fun YhwachSecondaryTabContent(
     savedUserName: String?,
     lastLeftOff: String?,
     savedGeminiKey: String,
-    savedElevenLabsKey: String,
-    savedVoiceId: String,
     voiceProfile: com.example.audio.VoiceProfile?,
     hasMicPermission: Boolean,
     hasCameraPermission: Boolean,
@@ -926,9 +893,8 @@ private fun YhwachSecondaryTabContent(
     onOpenAppSettings: () -> Unit
 ) {
     when (tab) {
-        YhwachTab.HOME -> Unit
-        YhwachTab.CHAT -> YhwachChatTabView(
-            activePersona = activePersona,
+        ArushiTab.HOME -> Unit
+        ArushiTab.CHAT -> ArushiChatTabView(
             messages = conversationHistory,
             transcript = transcript,
             assistantState = assistantState,
@@ -936,18 +902,16 @@ private fun YhwachSecondaryTabContent(
             onContinueFromLast = { viewModel.continueFromLastSession() },
             onOpenHistorySheet = onOpenHistory
         )
-        YhwachTab.TASKS -> YhwachTasksTabView(
-            activePersona = activePersona,
+        ArushiTab.TASKS -> ArushiTasksTabView(
             facts = memoryFacts,
             savedUserName = savedUserName,
             onAddTask = { viewModel.addTaskItem(it) },
             onDeleteFact = { viewModel.deleteMemoryFact(it) },
-            onAskYhwachToReview = {
+            onAskArushiToReview = {
                 viewModel.sendTextMessage("Review my current tasks and saved memories clearly.")
             }
         )
-        YhwachTab.COMPANION -> YhwachCompanionTabView(
-            activePersona = activePersona,
+        ArushiTab.COMPANION -> ArushiCompanionTabView(
             assistantState = assistantState,
             emotion = emotion,
             micLevel = micLevel,
@@ -955,7 +919,6 @@ private fun YhwachSecondaryTabContent(
             isCameraActive = isCameraActive,
             isFrontCamera = isFrontCamera,
             voiceProfile = voiceProfile,
-            onSelectPersona = { viewModel.selectPersona(it) },
             onToggleCamera = onToggleCamera,
             onFlipCamera = { viewModel.flipCamera() },
             onCloseCamera = { viewModel.stopCamera() },
@@ -964,11 +927,8 @@ private fun YhwachSecondaryTabContent(
             onOpenVoiceId = onOpenVoiceId,
             onExecuteHint = { viewModel.sendTextMessage(it) }
         )
-        YhwachTab.SETTINGS -> YhwachSettingsTabView(
-            activePersona = activePersona,
+        ArushiTab.SETTINGS -> ArushiSettingsTabView(
             savedGeminiKey = savedGeminiKey,
-            savedElevenLabsKey = savedElevenLabsKey,
-            savedVoiceId = savedVoiceId,
             voiceProfile = voiceProfile,
             hasMicPermission = hasMicPermission,
             hasCameraPermission = hasCameraPermission,
@@ -977,7 +937,6 @@ private fun YhwachSecondaryTabContent(
             hasSmsPermission = hasSmsPermission,
             isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
             isBackgroundRestricted = isBackgroundRestricted,
-            onSelectPersona = { viewModel.selectPersona(it) },
             onOpenApiConfig = { viewModel.openApiKeyDialog() },
             onOpenVoiceId = onOpenVoiceId,
             onRequestMic = onRequestMic,
@@ -990,28 +949,24 @@ private fun YhwachSecondaryTabContent(
             onTestSpeaker = { viewModel.testSpeaker440Hz() },
             onOpenLogs = onOpenDiagnostics
         )
-        YhwachTab.ABOUT -> YhwachAboutTabView(
-            activePersona = activePersona,
-            savedVoiceId = savedVoiceId,
-            onSelectPersona = { viewModel.selectPersona(it) },
+        ArushiTab.ABOUT -> ArushiAboutTabView(
             onOpenApiConfig = { viewModel.openApiKeyDialog() }
         )
     }
 }
 
 @Composable
-private fun SovereignBackdropGlow(
+private fun ArushiBackdropGlow(
     assistantState: AssistantState,
     emotion: ArushiEmotion
 ) {
-    val palette = LocalPersonaPalette.current
     val accent = when {
         assistantState == AssistantState.ERROR -> CrimsonError
-        emotion == ArushiEmotion.ANGRY -> AlmightyCrimson
+        emotion == ArushiEmotion.ANGRY -> RoseGlow
         assistantState == AssistantState.LISTENING -> EmeraldOnline
-        assistantState == AssistantState.SPEAKING -> palette.brightAccent
+        assistantState == AssistantState.SPEAKING -> LavenderGlow
         assistantState == AssistantState.CONNECTING -> AmberConnecting
-        else -> palette.primaryAccent
+        else -> ElectricViolet
     }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1019,7 +974,7 @@ private fun SovereignBackdropGlow(
             brush = Brush.radialGradient(
                 colors = listOf(
                     accent.copy(alpha = 0.16f),
-                    palette.dimAccent.copy(alpha = 0.05f),
+                    NeonViolet.copy(alpha = 0.05f),
                     Color.Transparent
                 ),
                 center = Offset(size.width * 0.5f, size.height * 0.34f),

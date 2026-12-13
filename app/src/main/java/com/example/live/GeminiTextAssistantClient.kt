@@ -257,7 +257,7 @@ class GeminiTextAssistantClient(
             add(
                 decl(
                     name = "setExpression",
-                    description = "Update Yhwach's aura expression state.",
+                    description = "Change Arushi's live facial expression on screen to match her current emotion.",
                     params = mapOf("emotion" to "One of: neutral, happy, shy, angry, teasing.")
                 )
             )

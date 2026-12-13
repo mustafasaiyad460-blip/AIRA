@@ -34,28 +34,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.AssistantPersona
 import com.example.live.AssistantState
-import com.example.ui.theme.AlmightyCrimson
-import com.example.ui.theme.AlmightyGold
-import com.example.ui.theme.AlmightyGoldBright
 import com.example.ui.theme.AmberConnecting
 import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.LocalPersonaPalette
+import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.RoseGlow
+import com.example.ui.theme.ShyRose
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
@@ -201,10 +197,8 @@ fun ArushiLivePortrait(
     micLevel: Float,
     speakerLevel: Float,
     modifier: Modifier = Modifier,
-    persona: AssistantPersona = AssistantPersona.YHWACH,
     edgeVignette: Boolean = true
 ) {
-    val palette = LocalPersonaPalette.current
     var timeSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var startNanos = 0L
@@ -238,394 +232,199 @@ fun ArushiLivePortrait(
     val breathSin = sin(timeSec * 1.4f)
     val swaySin = sin(timeSec * 0.65f)
 
-    if (persona == AssistantPersona.ARUSHI) {
-        val targetAsset = when (emotion) {
-            ArushiEmotion.ANGRY -> ArushiPortraitAsset.ANGRY
-            ArushiEmotion.SHY -> ArushiPortraitAsset.SHY
-            else -> ArushiPortraitAsset.NORMAL
-        }
+    val targetAsset = when (emotion) {
+        ArushiEmotion.ANGRY -> ArushiPortraitAsset.ANGRY
+        ArushiEmotion.SHY -> ArushiPortraitAsset.SHY
+        else -> ArushiPortraitAsset.NORMAL
+    }
 
-        val syllableWave = (0.64f + 0.24f * sin(timeSec * 16.5f) + 0.12f * sin(timeSec * 27.3f)).coerceIn(0.25f, 1.0f)
-        val mouthOpen = if (isAudioSpeaking && smoothSpeechRms > 0.025f) {
-            (smoothSpeechRms * 1.18f * syllableWave).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val lipRound = ((sin(timeSec * 9.2f) + 1f) * 0.5f) * if (mouthOpen > 0.05f) 0.8f else 0f
-
-        val blinkPhase = timeSec % 3.8f
-        val blinkAmount = if (blinkPhase in 3.55f..3.74f) {
-            val norm = (blinkPhase - 3.55f) / 0.19f
-            sin(norm * PI).toFloat().pow(1.4f)
-        } else {
-            0f
-        }
-
-        val blushAmount by animateFloatAsState(
-            targetValue = if (emotion == ArushiEmotion.SHY) 1f else 0f,
-            animationSpec = tween(550),
-            label = "arushi_blush"
-        )
-        val angryAmount by animateFloatAsState(
-            targetValue = if (emotion == ArushiEmotion.ANGRY) 1f else 0f,
-            animationSpec = tween(420),
-            label = "arushi_angry"
-        )
-
-        val nodOffset = if (mouthOpen > 0.05f) sin(timeSec * 6.8f) * mouthOpen * 2.6f else 0f
-        val angryShake = if (emotion == ArushiEmotion.ANGRY && mouthOpen > 0.1f) {
-            sin(timeSec * 24f) * mouthOpen * 1.4f
-        } else {
-            0f
-        }
-        val presenceScale by animateFloatAsState(
-            targetValue = when {
-                isAudioSpeaking -> 1.04f
-                assistantState == AssistantState.LISTENING -> 1.025f
-                else -> 1.0f
-            },
-            animationSpec = tween(600, easing = FastOutSlowInEasing),
-            label = "arushi_presence_scale"
-        )
-        val tiltTarget = when (emotion) {
-            ArushiEmotion.SHY -> -2.2f
-            ArushiEmotion.ANGRY -> 1.6f
-            ArushiEmotion.TEASING -> -1.4f
-            else -> 0f
-        }
-        val emotionTilt by animateFloatAsState(
-            targetValue = tiltTarget,
-            animationSpec = tween(550),
-            label = "arushi_tilt"
-        )
-
-        val auraColor by animateColorAsState(
-            targetValue = when {
-                assistantState == AssistantState.ERROR -> CrimsonError
-                emotion == ArushiEmotion.ANGRY -> Color(0xFFFF3B5C)
-                emotion == ArushiEmotion.SHY -> Color(0xFFF43F5E)
-                assistantState == AssistantState.SPEAKING -> palette.secondaryAccent
-                assistantState == AssistantState.LISTENING -> EmeraldOnline
-                assistantState == AssistantState.CONNECTING -> AmberConnecting
-                else -> palette.primaryAccent
-            },
-            animationSpec = tween(420),
-            label = "arushi_aura_color"
-        )
-
-        val runtimeShader = remember {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                runCatching { RuntimeShader(ARUSHI_FACE_SHADER_SRC) }.getOrNull()
-            } else {
-                null
-            }
-        }
-
-        Box(
-            modifier = modifier.background(palette.backgroundDeep),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val liveScale = presenceScale + breathSin * 0.008f + mouthOpen * 0.010f
-                        scaleX = liveScale
-                        scaleY = liveScale
-                        translationY = (breathSin * 3.2f + nodOffset)
-                        translationX = (swaySin * 2.2f + angryShake)
-                        rotationZ = emotionTilt + swaySin * 0.75f
-                        rotationY = swaySin * 1.4f + (if (emotion == ArushiEmotion.SHY) 2.2f else 0f)
-                        rotationX = breathSin * 0.8f
-                        cameraDistance = 14f * density
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
-                            renderEffect = buildArushiRenderEffect(
-                                shader = runtimeShader,
-                                width = size.width,
-                                height = size.height,
-                                mouthOpen = mouthOpen,
-                                lipRound = lipRound,
-                                blink = blinkAmount,
-                                blush = blushAmount,
-                                angry = angryAmount
-                            )
-                        }
-                    }
-            ) {
-                Crossfade(
-                    targetState = targetAsset,
-                    animationSpec = tween(420),
-                    label = "arushi_expression_crossfade"
-                ) { asset ->
-                    val drawableRes = when (asset) {
-                        ArushiPortraitAsset.NORMAL -> R.drawable.arushi_normal
-                        ArushiPortraitAsset.SHY -> R.drawable.arushi_shy
-                        ArushiPortraitAsset.ANGRY -> R.drawable.arushi_angry
-                    }
-                    Image(
-                        painter = painterResource(id = drawableRes),
-                        contentDescription = "Arushi Smart Companion portrait",
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.TopCenter,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || runtimeShader == null) {
-                    FallbackFacialArticulationOverlay(
-                        mouthOpen = mouthOpen,
-                        blinkAmount = blinkAmount,
-                        blushAmount = blushAmount
-                    )
-                }
-            }
-
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val auraStrength = (0.12f + activeLevel * 0.28f).coerceIn(0.08f, 0.42f)
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.Transparent, auraColor.copy(alpha = auraStrength)),
-                        center = Offset(size.width * 0.46f, size.height * 0.36f),
-                        radius = size.maxDimension * 0.65f
-                    )
-                )
-                if (edgeVignette) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            0.0f to palette.backgroundDeep,
-                            0.12f to Color.Transparent,
-                            0.88f to Color.Transparent,
-                            1.0f to palette.backgroundDeep
-                        )
-                    )
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to palette.backgroundDeep.copy(alpha = 0.25f),
-                            0.15f to Color.Transparent,
-                            0.72f to Color.Transparent,
-                            1.0f to palette.backgroundDeep
-                        )
-                    )
-                }
-            }
-        }
+    val syllableWave = (0.64f + 0.24f * sin(timeSec * 16.5f) + 0.12f * sin(timeSec * 27.3f)).coerceIn(0.25f, 1.0f)
+    val mouthOpen = if (isAudioSpeaking && smoothSpeechRms > 0.025f) {
+        (smoothSpeechRms * 1.18f * syllableWave).coerceIn(0f, 1f)
     } else {
-        // Yhwach — The Almighty AI Assistant living presence
-        val speechCadence = if (isAudioSpeaking && smoothSpeechRms > 0.02f) {
-            sin(timeSec * 11.5f) * smoothSpeechRms * 2.2f
+        0f
+    }
+    val lipRound = ((sin(timeSec * 9.2f) + 1f) * 0.5f) * if (mouthOpen > 0.05f) 0.8f else 0f
+
+    val blinkPhase = timeSec % 3.8f
+    val blinkAmount = if (blinkPhase in 3.55f..3.74f) {
+        val norm = (blinkPhase - 3.55f) / 0.19f
+        sin(norm * PI).toFloat().pow(1.4f)
+    } else {
+        0f
+    }
+
+    val blushAmount by animateFloatAsState(
+        targetValue = if (emotion == ArushiEmotion.SHY) 1f else 0f,
+        animationSpec = tween(550),
+        label = "arushi_blush"
+    )
+    val angryAmount by animateFloatAsState(
+        targetValue = if (emotion == ArushiEmotion.ANGRY) 1f else 0f,
+        animationSpec = tween(420),
+        label = "arushi_angry"
+    )
+
+    val nodOffset = if (mouthOpen > 0.05f) sin(timeSec * 6.8f) * mouthOpen * 2.6f else 0f
+    val angryShake = if (emotion == ArushiEmotion.ANGRY && mouthOpen > 0.1f) {
+        sin(timeSec * 24f) * mouthOpen * 1.4f
+    } else {
+        0f
+    }
+    val presenceScale by animateFloatAsState(
+        targetValue = when {
+            isAudioSpeaking -> 1.04f
+            assistantState == AssistantState.LISTENING -> 1.025f
+            else -> 1.0f
+        },
+        animationSpec = tween(600, easing = FastOutSlowInEasing),
+        label = "arushi_presence_scale"
+    )
+    val tiltTarget = when (emotion) {
+        ArushiEmotion.SHY -> -2.2f
+        ArushiEmotion.ANGRY -> 1.6f
+        ArushiEmotion.TEASING -> -1.4f
+        else -> 0f
+    }
+    val emotionTilt by animateFloatAsState(
+        targetValue = tiltTarget,
+        animationSpec = tween(550),
+        label = "arushi_tilt"
+    )
+
+    val auraColor by animateColorAsState(
+        targetValue = when {
+            assistantState == AssistantState.ERROR -> CrimsonError
+            emotion == ArushiEmotion.ANGRY -> RoseGlow
+            emotion == ArushiEmotion.SHY -> ShyRose
+            assistantState == AssistantState.SPEAKING -> NeonMagenta
+            assistantState == AssistantState.LISTENING -> EmeraldOnline
+            assistantState == AssistantState.CONNECTING -> AmberConnecting
+            else -> ElectricViolet
+        },
+        animationSpec = tween(420),
+        label = "arushi_aura_color"
+    )
+
+    val runtimeShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(ARUSHI_FACE_SHADER_SRC) }.getOrNull()
         } else {
-            0f
+            null
         }
-        val presenceScale by animateFloatAsState(
-            targetValue = when {
-                isAudioSpeaking -> 1.032f
-                assistantState == AssistantState.LISTENING -> 1.018f
-                else -> 1.0f
-            },
-            animationSpec = tween(650, easing = FastOutSlowInEasing),
-            label = "yhwach_presence_scale"
-        )
-        val auraColor by animateColorAsState(
-            targetValue = when {
-                assistantState == AssistantState.ERROR -> CrimsonError
-                emotion == ArushiEmotion.ANGRY -> AlmightyCrimson
-                assistantState == AssistantState.SPEAKING -> AlmightyGoldBright
-                assistantState == AssistantState.LISTENING -> EmeraldOnline
-                assistantState == AssistantState.CONNECTING -> AmberConnecting
-                else -> AlmightyGold
-            },
-            animationSpec = tween(450),
-            label = "yhwach_aura_color"
-        )
+    }
 
+    Box(
+        modifier = modifier.background(ObsidianDeep),
+        contentAlignment = Alignment.Center
+    ) {
         Box(
-            modifier = modifier.background(palette.backgroundDeep),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.yhwach_portrait),
-                contentDescription = "Yhwach The Almighty AI Assistant portrait",
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.TopCenter,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val liveScale = presenceScale + breathSin * 0.006f + activeLevel * 0.012f
-                        scaleX = liveScale
-                        scaleY = liveScale
-                        translationY = breathSin * 3.0f + speechCadence
-                        translationX = swaySin * 2.0f
-                        rotationY = swaySin * 1.1f
-                        rotationX = breathSin * 0.6f
-                        cameraDistance = 16f * density
-                    }
-            )
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val liveScale = presenceScale + breathSin * 0.008f + mouthOpen * 0.010f
+                    scaleX = liveScale
+                    scaleY = liveScale
+                    translationY = (breathSin * 3.2f + nodOffset)
+                    translationX = (swaySin * 2.2f + angryShake)
+                    rotationZ = emotionTilt + swaySin * 0.75f
+                    rotationY = swaySin * 1.4f + (if (emotion == ArushiEmotion.SHY) 2.2f else 0f)
+                    rotationX = breathSin * 0.8f
+                    cameraDistance = 14f * density
 
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val auraStrength = (0.12f + activeLevel * 0.34f + (breathSin + 1f) * 0.03f).coerceIn(0.08f, 0.52f)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
+                        renderEffect = buildArushiRenderEffect(
+                            shader = runtimeShader,
+                            width = size.width,
+                            height = size.height,
+                            mouthOpen = mouthOpen,
+                            lipRound = lipRound,
+                            blink = blinkAmount,
+                            blush = blushAmount,
+                            angry = angryAmount
+                        )
+                    }
+                }
+        ) {
+            Crossfade(
+                targetState = targetAsset,
+                animationSpec = tween(420),
+                label = "arushi_expression_crossfade"
+            ) { asset ->
+                val drawableRes = when (asset) {
+                    ArushiPortraitAsset.NORMAL -> R.drawable.arushi_normal
+                    ArushiPortraitAsset.SHY -> R.drawable.arushi_shy
+                    ArushiPortraitAsset.ANGRY -> R.drawable.arushi_angry
+                }
+                Image(
+                    painter = painterResource(id = drawableRes),
+                    contentDescription = stringResource(R.string.arushi_portrait_desc),
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || runtimeShader == null) {
+                FallbackFacialArticulationOverlay(
+                    mouthOpen = mouthOpen,
+                    blinkAmount = blinkAmount,
+                    blushAmount = blushAmount
+                )
+            }
+        }
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val auraStrength = (0.12f + activeLevel * 0.28f).coerceIn(0.08f, 0.42f)
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.Transparent, auraColor.copy(alpha = auraStrength)),
+                    center = Offset(size.width * 0.46f, size.height * 0.36f),
+                    radius = size.maxDimension * 0.65f
+                )
+            )
+            if (edgeVignette) {
                 drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            auraColor.copy(alpha = auraStrength * 0.45f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.24f),
-                        radius = size.maxDimension * 0.62f
+                    brush = Brush.horizontalGradient(
+                        0.0f to ObsidianDeep,
+                        0.12f to Color.Transparent,
+                        0.88f to Color.Transparent,
+                        1.0f to ObsidianDeep
                     )
                 )
-                if (edgeVignette) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            0.0f to palette.backgroundDeep,
-                            0.14f to Color.Transparent,
-                            0.86f to Color.Transparent,
-                            1.0f to palette.backgroundDeep
-                        )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to ObsidianDeep.copy(alpha = 0.25f),
+                        0.15f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1.0f to ObsidianDeep
                     )
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to palette.backgroundDeep.copy(alpha = 0.32f),
-                            0.16f to Color.Transparent,
-                            0.68f to Color.Transparent,
-                            1.0f to palette.backgroundDeep
-                        )
-                    )
-                }
+                )
             }
         }
     }
 }
 
 @Composable
-fun PersonaEmblem(
-    persona: AssistantPersona,
+fun ArushiEmblem(
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
-    if (persona == AssistantPersona.YHWACH) {
-        QuincyAlmightyCrest(
-            modifier = modifier,
-            glowColor = AlmightyGoldBright,
-            coreColor = AlmightyGold
-        )
-    } else {
-        Box(
-            modifier = modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(palette.primaryAccent, palette.secondaryAccent)
-                    )
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(ElectricViolet, NeonMagenta)
                 )
-                .border(1.2.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(16.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = "Arushi emblem",
-                tint = Color.White,
-                modifier = Modifier.fillMaxSize(0.56f)
             )
-        }
-    }
-}
-
-@Composable
-fun QuincyAlmightyCrest(
-    modifier: Modifier = Modifier,
-    glowColor: Color = AlmightyGoldBright,
-    coreColor: Color = AlmightyGold
-) {
-    Canvas(modifier = modifier) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val r = size.minDimension * 0.46f
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    glowColor.copy(alpha = 0.34f),
-                    coreColor.copy(alpha = 0.12f),
-                    Color.Transparent
-                ),
-                center = Offset(cx, cy),
-                radius = r * 1.18f
-            ),
-            center = Offset(cx, cy),
-            radius = r * 1.18f
-        )
-
-        val crossPath = Path().apply {
-            moveTo(cx, cy - r)
-            lineTo(cx + r * 0.14f, cy - r * 0.18f)
-            lineTo(cx + r * 0.92f, cy)
-            lineTo(cx + r * 0.14f, cy + r * 0.18f)
-            lineTo(cx, cy + r)
-            lineTo(cx - r * 0.14f, cy + r * 0.18f)
-            lineTo(cx - r * 0.92f, cy)
-            lineTo(cx - r * 0.14f, cy - r * 0.18f)
-            close()
-        }
-        drawPath(
-            path = crossPath,
-            brush = Brush.radialGradient(
-                colors = listOf(glowColor, coreColor),
-                center = Offset(cx, cy),
-                radius = r
-            )
-        )
-
-        for (i in 0 until 8) {
-            val angleDeg = 22.5f + i * 45f
-            val rad = angleDeg * (PI / 180.0)
-            val inner = r * 0.38f
-            val outer = r * 0.66f
-            drawLine(
-                color = glowColor.copy(alpha = 0.78f),
-                start = Offset(cx + cos(rad).toFloat() * inner, cy + sin(rad).toFloat() * inner),
-                end = Offset(cx + cos(rad).toFloat() * outer, cy + sin(rad).toFloat() * outer),
-                strokeWidth = size.minDimension * 0.028f,
-                cap = StrokeCap.Round
-            )
-        }
-
-        val eyeWidth = r * 0.94f
-        val eyeHeight = r * 0.50f
-        val eyePath = Path().apply {
-            moveTo(cx - eyeWidth / 2f, cy)
-            quadraticTo(cx, cy - eyeHeight, cx + eyeWidth / 2f, cy)
-            quadraticTo(cx, cy + eyeHeight, cx - eyeWidth / 2f, cy)
-            close()
-        }
-        drawPath(path = eyePath, color = ObsidianDeep)
-        drawPath(
-            path = eyePath,
-            color = glowColor,
-            style = Stroke(width = size.minDimension * 0.045f)
-        )
-
-        drawCircle(
-            color = coreColor,
-            radius = r * 0.18f,
-            center = Offset(cx, cy),
-            style = Stroke(width = size.minDimension * 0.036f)
-        )
-        drawCircle(
-            color = glowColor,
-            radius = r * 0.09f,
-            center = Offset(cx, cy)
-        )
-        val dotSize = Size(r * 0.06f, r * 0.06f)
-        drawOval(
-            color = glowColor,
-            topLeft = Offset(cx - r * 0.14f - dotSize.width / 2f, cy - dotSize.height / 2f),
-            size = dotSize
-        )
-        drawOval(
-            color = glowColor,
-            topLeft = Offset(cx + r * 0.14f - dotSize.width / 2f, cy - dotSize.height / 2f),
-            size = dotSize
+            .border(1.2.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(16.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.AutoAwesome,
+            contentDescription = "Arushi emblem",
+            tint = Color.White,
+            modifier = Modifier.fillMaxSize(0.56f)
         )
     }
 }

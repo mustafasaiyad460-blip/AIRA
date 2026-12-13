@@ -5,35 +5,33 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.dp
-import com.example.data.AssistantPersona
-import com.example.data.PersonaPalette
 
-val LocalPersonaPalette = staticCompositionLocalOf { PersonaPalette.YhwachPalette }
-
-private fun buildPersonaColorScheme(palette: PersonaPalette) = darkColorScheme(
-    primary = palette.primaryAccent,
-    onPrimary = palette.buttonContentOnAccent,
-    primaryContainer = palette.dimAccent,
-    onPrimaryContainer = palette.brightAccent,
-    secondary = palette.secondaryAccent,
-    onSecondary = palette.buttonContentOnAccent,
-    secondaryContainer = palette.secondaryContainer,
-    onSecondaryContainer = palette.brightAccent,
+private val ArushiColorScheme = darkColorScheme(
+    primary = ElectricViolet,
+    onPrimary = TextPrimary,
+    primaryContainer = NeonViolet,
+    onPrimaryContainer = LavenderGlow,
+    secondary = NeonMagenta,
+    onSecondary = TextPrimary,
+    secondaryContainer = ColorTokens.SecondaryContainer,
+    onSecondaryContainer = LavenderGlow,
     tertiary = EmeraldOnline,
-    onTertiary = palette.backgroundDeep,
-    background = palette.backgroundDeep,
-    onBackground = palette.textPrimary,
-    surface = palette.surface,
-    onSurface = palette.textPrimary,
-    surfaceVariant = palette.card,
-    onSurfaceVariant = palette.textSecondary,
-    outline = palette.cardBorder,
+    onTertiary = ObsidianDeep,
+    background = ObsidianDeep,
+    onBackground = TextPrimary,
+    surface = ObsidianSurface,
+    onSurface = TextPrimary,
+    surfaceVariant = ObsidianCard,
+    onSurfaceVariant = TextSecondary,
+    outline = ObsidianCardBorder,
     error = CrimsonError,
-    onError = palette.textPrimary
+    onError = TextPrimary
 )
+
+private object ColorTokens {
+    val SecondaryContainer = androidx.compose.ui.graphics.Color(0xFF4C1D95)
+}
 
 private val ArushiShapes = Shapes(
     small = RoundedCornerShape(12.dp),
@@ -44,16 +42,12 @@ private val ArushiShapes = Shapes(
 
 @Composable
 fun ArushiTheme(
-    persona: AssistantPersona = AssistantPersona.YHWACH,
     content: @Composable () -> Unit
 ) {
-    val palette = PersonaPalette.forPersona(persona)
-    CompositionLocalProvider(LocalPersonaPalette provides palette) {
-        MaterialTheme(
-            colorScheme = buildPersonaColorScheme(palette),
-            typography = ArushiTypography,
-            shapes = ArushiShapes,
-            content = content
-        )
-    }
+    MaterialTheme(
+        colorScheme = ArushiColorScheme,
+        typography = ArushiTypography,
+        shapes = ArushiShapes,
+        content = content
+    )
 }

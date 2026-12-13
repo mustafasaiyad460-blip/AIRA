@@ -1,7 +1,5 @@
 package com.example.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +34,6 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.TaskAlt
@@ -66,111 +63,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.audio.VoiceProfile
 import com.example.data.ApiKeyRepository
-import com.example.data.AssistantPersona
-import com.example.data.PersonaPalette
 import com.example.data.memory.ConversationMessageEntity
 import com.example.data.memory.MemoryFactEntity
 import com.example.live.AssistantState
 import com.example.live.LiveTranscriptSnapshot
+import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.LocalPersonaPalette
+import com.example.ui.theme.LavenderGlow
+import com.example.ui.theme.NeonViolet
+import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianCardBorder
+import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun PersonaSelectionCards(
-    activePersona: AssistantPersona,
-    onSelectPersona: (AssistantPersona) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalPersonaPalette.current
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = "Switch AI Companion",
-            style = MaterialTheme.typography.labelLarge,
-            color = palette.brightAccent
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            AssistantPersona.entries.forEach { persona ->
-                val selected = persona == activePersona
-                val pTheme = PersonaPalette.forPersona(persona)
-                Surface(
-                    color = if (selected) pTheme.primaryAccent.copy(alpha = 0.20f) else palette.card,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(
-                        width = if (selected) 1.5.dp else 1.dp,
-                        color = if (selected) pTheme.brightAccent else palette.cardBorder.copy(alpha = 0.7f)
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { onSelectPersona(persona) }
-                        .minimumInteractiveComponentSize()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PersonaEmblem(persona = persona, modifier = Modifier.size(30.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = persona.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (selected) pTheme.brightAccent else palette.textPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (persona == AssistantPersona.ARUSHI) {
-                                        "Voice: Leda (Female)"
-                                    } else {
-                                        "ElevenLabs / Charon"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = "Active",
-                                    tint = pTheme.brightAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun YhwachChatTabView(
-    activePersona: AssistantPersona,
+fun ArushiChatTabView(
     messages: List<ConversationMessageEntity>,
     transcript: LiveTranscriptSnapshot,
     assistantState: AssistantState,
@@ -179,7 +101,6 @@ fun YhwachChatTabView(
     onOpenHistorySheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     val timeFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US) }
 
     Column(
@@ -194,27 +115,27 @@ fun YhwachChatTabView(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "${activePersona.displayName} • Conversation Log",
+                text = "Arushi • Conversation Log",
                 style = MaterialTheme.typography.titleMedium,
-                color = palette.brightAccent
+                color = LavenderGlow
             )
             TextButton(onClick = onOpenHistorySheet) {
                 Icon(
                     imageVector = Icons.Rounded.History,
                     contentDescription = null,
-                    tint = palette.brightAccent,
+                    tint = LavenderGlow,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Memories", color = palette.brightAccent)
+                Text("Memories", color = LavenderGlow)
             }
         }
 
         if (!lastLeftOff.isNullOrBlank()) {
             Surface(
-                color = palette.primaryAccent.copy(alpha = 0.12f),
+                color = ElectricViolet.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -225,18 +146,18 @@ fun YhwachChatTabView(
                     Icon(
                         imageVector = Icons.Rounded.Psychology,
                         contentDescription = null,
-                        tint = palette.brightAccent
+                        tint = LavenderGlow
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Previous Session",
                             style = MaterialTheme.typography.labelLarge,
-                            color = palette.brightAccent
+                            color = LavenderGlow
                         )
                         Text(
                             text = lastLeftOff,
                             style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
+                            color = TextSecondary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -244,8 +165,8 @@ fun YhwachChatTabView(
                     Button(
                         onClick = onContinueFromLast,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.primaryAccent,
-                            contentColor = palette.buttonContentOnAccent
+                            containerColor = ElectricViolet,
+                            contentColor = TextPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -262,9 +183,9 @@ fun YhwachChatTabView(
         }
 
         Surface(
-            color = palette.surface.copy(alpha = 0.88f),
+            color = ObsidianSurface.copy(alpha = 0.88f),
             shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, palette.cardBorder.copy(alpha = 0.7f)),
+            border = BorderStroke(1.dp, ObsidianCardBorder.copy(alpha = 0.7f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -275,9 +196,9 @@ fun YhwachChatTabView(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Speak using Voice On or type below to talk with ${activePersona.displayName}. Every exchange stays preserved here.",
+                        text = "Speak using Voice On or type below to talk with Arushi. Every exchange stays saved here.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textMuted,
+                        color = TextMuted,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(24.dp)
                     )
@@ -293,7 +214,7 @@ fun YhwachChatTabView(
                     if (assistantState == AssistantState.SPEAKING && transcript.arushiSaid.isNotBlank()) {
                         item(key = "live_assistant_stream") {
                             ChatBubbleCard(
-                                speaker = "${activePersona.displayName} (Live)",
+                                speaker = "Arushi (Live)",
                                 text = transcript.arushiSaid,
                                 timeText = "Now",
                                 isUser = false,
@@ -317,8 +238,7 @@ fun YhwachChatTabView(
                         val isAssistant = msg.role == "arushi" || msg.role == "yhwach"
                         val speaker = when (msg.role) {
                             "user" -> "You"
-                            "arushi" -> "Arushi"
-                            "yhwach" -> "Yhwach"
+                            "arushi", "yhwach" -> "Arushi"
                             "attachment" -> "Shared File"
                             "action" -> "Executed Action"
                             else -> msg.role
@@ -345,17 +265,16 @@ private fun ChatBubbleCard(
     isUser: Boolean,
     isAssistant: Boolean
 ) {
-    val palette = LocalPersonaPalette.current
     Surface(
         color = when {
-            isUser -> palette.primaryAccent.copy(alpha = 0.16f)
-            isAssistant -> palette.card
+            isUser -> ElectricViolet.copy(alpha = 0.16f)
+            isAssistant -> ObsidianCard
             else -> EmeraldOnline.copy(alpha = 0.14f)
         },
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(
             1.dp,
-            if (isUser) palette.primaryAccent.copy(alpha = 0.55f) else palette.cardBorder.copy(alpha = 0.7f)
+            if (isUser) ElectricViolet.copy(alpha = 0.55f) else ObsidianCardBorder.copy(alpha = 0.7f)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -369,35 +288,33 @@ private fun ChatBubbleCard(
                     text = speaker,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isAssistant) palette.brightAccent else if (isUser) palette.textPrimary else EmeraldOnline
+                    color = if (isAssistant) LavenderGlow else if (isUser) TextPrimary else EmeraldOnline
                 )
                 Text(
                     text = timeText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.textMuted
+                    color = TextMuted
                 )
             }
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
-                color = palette.textPrimary
+                color = TextPrimary
             )
         }
     }
 }
 
 @Composable
-fun YhwachTasksTabView(
-    activePersona: AssistantPersona,
+fun ArushiTasksTabView(
     facts: List<MemoryFactEntity>,
     savedUserName: String?,
     onAddTask: (String) -> Unit,
     onDeleteFact: (String) -> Unit,
-    onAskYhwachToReview: () -> Unit,
+    onAskArushiToReview: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     var draftTask by remember { mutableStateOf("") }
     val displayFacts = remember(facts) {
         facts.filter { it.factKey != "last_left_off" }
@@ -430,7 +347,7 @@ fun YhwachTasksTabView(
                 Text(
                     text = "Tasks & Shared Memory",
                     style = MaterialTheme.typography.titleMedium,
-                    color = palette.brightAccent
+                    color = LavenderGlow
                 )
                 Text(
                     text = if (!savedUserName.isNullOrBlank()) {
@@ -439,14 +356,14 @@ fun YhwachTasksTabView(
                         "${taskFacts.size} active task(s) • ${memoryFacts.size} saved memory fact(s)"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary
+                    color = TextSecondary
                 )
             }
             Button(
-                onClick = onAskYhwachToReview,
+                onClick = onAskArushiToReview,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.primaryAccent,
-                    contentColor = palette.buttonContentOnAccent
+                    containerColor = ElectricViolet,
+                    contentColor = TextPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
@@ -463,13 +380,13 @@ fun YhwachTasksTabView(
                 value = draftTask,
                 onValueChange = { draftTask = it },
                 singleLine = true,
-                placeholder = { Text("Add a task or reminder for ${activePersona.displayName}…") },
+                placeholder = { Text("Add a task or reminder for Arushi…") },
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary,
-                    focusedBorderColor = palette.primaryAccent,
-                    unfocusedBorderColor = palette.cardBorder,
-                    cursorColor = palette.brightAccent
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
+                    focusedBorderColor = ElectricViolet,
+                    unfocusedBorderColor = ObsidianCardBorder,
+                    cursorColor = LavenderGlow
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -484,8 +401,8 @@ fun YhwachTasksTabView(
                 },
                 enabled = draftTask.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.primaryAccent,
-                    contentColor = palette.buttonContentOnAccent
+                    containerColor = ElectricViolet,
+                    contentColor = TextPrimary
                 ),
                 modifier = Modifier
                     .height(54.dp)
@@ -504,15 +421,15 @@ fun YhwachTasksTabView(
             if (taskFacts.isEmpty() && memoryFacts.isEmpty()) {
                 item {
                     Surface(
-                        color = palette.card,
+                        color = ObsidianCard,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, palette.cardBorder),
+                        border = BorderStroke(1.dp, ObsidianCardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "No tasks or memories recorded yet. Add a task above or tell ${activePersona.displayName} anything to remember.",
+                            text = "No tasks or memories recorded yet. Add a task above or tell Arushi anything to remember.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textMuted,
+                            color = TextMuted,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(24.dp)
                         )
@@ -523,7 +440,7 @@ fun YhwachTasksTabView(
                 TaskOrMemoryCard(
                     title = task.category.uppercase(Locale.US),
                     value = task.factValue,
-                    accent = palette.brightAccent,
+                    accent = LavenderGlow,
                     onDelete = { onDeleteFact(task.factKey) }
                 )
             }
@@ -532,7 +449,7 @@ fun YhwachTasksTabView(
                     Text(
                         text = "Remembered Knowledge",
                         style = MaterialTheme.typography.labelLarge,
-                        color = palette.textSecondary,
+                        color = TextSecondary,
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }
@@ -556,11 +473,10 @@ private fun TaskOrMemoryCard(
     accent: Color,
     onDelete: () -> Unit
 ) {
-    val palette = LocalPersonaPalette.current
     Surface(
-        color = palette.card,
+        color = ObsidianCard,
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, palette.cardBorder.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, ObsidianCardBorder.copy(alpha = 0.7f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -583,14 +499,14 @@ private fun TaskOrMemoryCard(
                 Text(
                     text = value,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textPrimary
+                    color = TextPrimary
                 )
             }
             IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = "Remove item",
-                    tint = palette.textMuted
+                    tint = TextMuted
                 )
             }
         }
@@ -598,8 +514,7 @@ private fun TaskOrMemoryCard(
 }
 
 @Composable
-fun YhwachCompanionTabView(
-    activePersona: AssistantPersona,
+fun ArushiCompanionTabView(
     assistantState: AssistantState,
     emotion: ArushiEmotion,
     micLevel: Float,
@@ -607,7 +522,6 @@ fun YhwachCompanionTabView(
     isCameraActive: Boolean,
     isFrontCamera: Boolean,
     voiceProfile: VoiceProfile?,
-    onSelectPersona: (AssistantPersona) -> Unit,
     onToggleCamera: () -> Unit,
     onFlipCamera: () -> Unit,
     onCloseCamera: () -> Unit,
@@ -617,7 +531,6 @@ fun YhwachCompanionTabView(
     onExecuteHint: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -625,15 +538,10 @@ fun YhwachCompanionTabView(
             .padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        PersonaSelectionCards(
-            activePersona = activePersona,
-            onSelectPersona = onSelectPersona
-        )
-
         Surface(
-            color = palette.surface.copy(alpha = 0.88f),
+            color = ObsidianSurface.copy(alpha = 0.88f),
             shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, palette.dimAccent.copy(alpha = 0.7f)),
+            border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.7f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -660,7 +568,6 @@ fun YhwachCompanionTabView(
                             emotion = emotion,
                             micLevel = micLevel,
                             speakerLevel = speakerLevel,
-                            persona = activePersona,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -680,8 +587,8 @@ fun YhwachCompanionTabView(
                     Button(
                         onClick = onToggleCamera,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isCameraActive) EmeraldOnline else palette.primaryAccent,
-                            contentColor = if (isCameraActive) Color(0xFF060508) else palette.buttonContentOnAccent
+                            containerColor = if (isCameraActive) EmeraldOnline else ElectricViolet,
+                            contentColor = if (isCameraActive) ObsidianDeep else TextPrimary
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -700,10 +607,10 @@ fun YhwachCompanionTabView(
                     Button(
                         onClick = onOpenVoiceId,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.card,
-                            contentColor = palette.brightAccent
+                            containerColor = ObsidianCard,
+                            contentColor = LavenderGlow
                         ),
-                        border = BorderStroke(1.dp, palette.dimAccent),
+                        border = BorderStroke(1.dp, NeonViolet),
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
@@ -725,9 +632,9 @@ fun YhwachCompanionTabView(
             items(ArushiEmotion.entries) { stance ->
                 val selected = stance == emotion
                 Surface(
-                    color = if (selected) palette.primaryAccent.copy(alpha = 0.24f) else palette.card,
+                    color = if (selected) ElectricViolet.copy(alpha = 0.24f) else ObsidianCard,
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, if (selected) palette.brightAccent else palette.cardBorder),
+                    border = BorderStroke(1.dp, if (selected) LavenderGlow else ObsidianCardBorder),
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable { onSelectEmotion(stance) }
@@ -735,7 +642,7 @@ fun YhwachCompanionTabView(
                     Text(
                         text = stance.label,
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) palette.brightAccent else palette.textSecondary,
+                        color = if (selected) LavenderGlow else TextSecondary,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }
@@ -745,7 +652,7 @@ fun YhwachCompanionTabView(
         Text(
             text = "Device & Automation Commands",
             style = MaterialTheme.typography.labelLarge,
-            color = palette.textSecondary
+            color = TextSecondary
         )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val commands = listOf(
@@ -756,9 +663,9 @@ fun YhwachCompanionTabView(
             )
             items(commands) { (label, prompt) ->
                 Surface(
-                    color = palette.card,
+                    color = ObsidianCard,
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, palette.dimAccent.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable { onExecuteHint(prompt) }
@@ -766,7 +673,7 @@ fun YhwachCompanionTabView(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
-                        color = palette.brightAccent,
+                        color = LavenderGlow,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
                     )
                 }
@@ -776,11 +683,8 @@ fun YhwachCompanionTabView(
 }
 
 @Composable
-fun YhwachSettingsTabView(
-    activePersona: AssistantPersona,
+fun ArushiSettingsTabView(
     savedGeminiKey: String,
-    savedElevenLabsKey: String,
-    savedVoiceId: String,
     voiceProfile: VoiceProfile?,
     hasMicPermission: Boolean,
     hasCameraPermission: Boolean,
@@ -789,7 +693,6 @@ fun YhwachSettingsTabView(
     hasSmsPermission: Boolean,
     isWhatsAppAutoSendEnabled: Boolean,
     isBackgroundRestricted: Boolean,
-    onSelectPersona: (AssistantPersona) -> Unit,
     onOpenApiConfig: () -> Unit,
     onOpenVoiceId: () -> Unit,
     onRequestMic: () -> Unit,
@@ -803,7 +706,6 @@ fun YhwachSettingsTabView(
     onOpenLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -811,29 +713,22 @@ fun YhwachSettingsTabView(
             .padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        PersonaSelectionCards(
-            activePersona = activePersona,
-            onSelectPersona = onSelectPersona
-        )
-
         Text(
             text = "Settings & Voice Engine",
             style = MaterialTheme.typography.titleMedium,
-            color = palette.brightAccent
+            color = LavenderGlow
         )
 
         SettingsActionCard(
             icon = Icons.Rounded.Key,
-            title = "AI & ElevenLabs Voice Keys",
-            subtitle = buildString {
-                append(if (savedGeminiKey.isNotBlank()) "Gemini: ${ApiKeyRepository.maskKey(savedGeminiKey)}" else "Gemini: Not set")
-                append(" • Yhwach Voice: $savedVoiceId")
-                if (savedElevenLabsKey.isNotBlank()) {
-                    append(" • ElevenLabs ACTIVE")
-                }
+            title = "Gemini API Key",
+            subtitle = if (savedGeminiKey.isNotBlank()) {
+                "Configured: ${ApiKeyRepository.maskKey(savedGeminiKey)}"
+            } else {
+                "Add your Gemini API key to connect Arushi"
             },
-            actionLabel = "Configure",
-            isHealthy = savedGeminiKey.isNotBlank() && savedElevenLabsKey.isNotBlank(),
+            actionLabel = if (savedGeminiKey.isNotBlank()) "Update" else "Add Key",
+            isHealthy = savedGeminiKey.isNotBlank(),
             onClick = onOpenApiConfig
         )
 
@@ -841,7 +736,7 @@ fun YhwachSettingsTabView(
             icon = Icons.Rounded.VerifiedUser,
             title = "Voice ID & Crowd Shield",
             subtitle = when {
-                voiceProfile == null -> "Not enrolled — train ${activePersona.displayName} on your voice"
+                voiceProfile == null -> "Not enrolled — train Arushi on your voice"
                 voiceProfile.enabled -> "Active • Ignoring other voices in background"
                 else -> "Enrolled but paused"
             },
@@ -853,7 +748,7 @@ fun YhwachSettingsTabView(
         Text(
             text = "Permissions & Automation",
             style = MaterialTheme.typography.labelLarge,
-            color = palette.textSecondary
+            color = TextSecondary
         )
 
         SettingsActionCard(
@@ -926,10 +821,10 @@ fun YhwachSettingsTabView(
             Button(
                 onClick = onTestSpeaker,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.card,
-                    contentColor = palette.brightAccent
+                    containerColor = ObsidianCard,
+                    contentColor = LavenderGlow
                 ),
-                border = BorderStroke(1.dp, palette.dimAccent),
+                border = BorderStroke(1.dp, NeonViolet),
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
@@ -942,10 +837,10 @@ fun YhwachSettingsTabView(
             Button(
                 onClick = onOpenLogs,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.card,
-                    contentColor = palette.brightAccent
+                    containerColor = ObsidianCard,
+                    contentColor = LavenderGlow
                 ),
-                border = BorderStroke(1.dp, palette.dimAccent),
+                border = BorderStroke(1.dp, NeonViolet),
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
@@ -967,13 +862,12 @@ private fun SettingsActionCard(
     isHealthy: Boolean,
     onClick: () -> Unit
 ) {
-    val palette = LocalPersonaPalette.current
     Surface(
-        color = palette.card,
+        color = ObsidianCard,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(
             1.dp,
-            if (isHealthy) EmeraldOnline.copy(alpha = 0.4f) else palette.cardBorder.copy(alpha = 0.7f)
+            if (isHealthy) EmeraldOnline.copy(alpha = 0.4f) else ObsidianCardBorder.copy(alpha = 0.7f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -988,25 +882,25 @@ private fun SettingsActionCard(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (isHealthy) EmeraldOnline else palette.brightAccent,
+                tint = if (isHealthy) EmeraldOnline else LavenderGlow,
                 modifier = Modifier.size(22.dp)
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = palette.textPrimary
+                    color = TextPrimary
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary
+                    color = TextSecondary
                 )
             }
             Surface(
-                color = if (isHealthy) EmeraldOnline.copy(alpha = 0.16f) else palette.primaryAccent.copy(alpha = 0.2f),
+                color = if (isHealthy) EmeraldOnline.copy(alpha = 0.16f) else ElectricViolet.copy(alpha = 0.2f),
                 shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, if (isHealthy) EmeraldOnline else palette.primaryAccent)
+                border = BorderStroke(1.dp, if (isHealthy) EmeraldOnline else ElectricViolet)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1024,7 +918,7 @@ private fun SettingsActionCard(
                     Text(
                         text = actionLabel,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isHealthy) EmeraldOnline else palette.brightAccent
+                        color = if (isHealthy) EmeraldOnline else LavenderGlow
                     )
                 }
             }
@@ -1033,17 +927,10 @@ private fun SettingsActionCard(
 }
 
 @Composable
-fun YhwachAboutTabView(
-    activePersona: AssistantPersona,
-    savedVoiceId: String,
-    onSelectPersona: (AssistantPersona) -> Unit,
+fun ArushiAboutTabView(
     onOpenApiConfig: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
-    val context = LocalContext.current
-    val resolvedVoice = savedVoiceId.ifBlank { ApiKeyRepository.DEFAULT_ELEVENLABS_VOICE_ID }
-
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1052,15 +939,10 @@ fun YhwachAboutTabView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        PersonaSelectionCards(
-            activePersona = activePersona,
-            onSelectPersona = onSelectPersona
-        )
-
         Surface(
-            color = palette.surface.copy(alpha = 0.9f),
+            color = ObsidianSurface.copy(alpha = 0.9f),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, palette.dimAccent.copy(alpha = 0.75f)),
+            border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.75f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -1068,89 +950,22 @@ fun YhwachAboutTabView(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PersonaEmblem(persona = activePersona, modifier = Modifier.size(72.dp))
+                ArushiEmblem(modifier = Modifier.size(72.dp))
                 Text(
-                    text = activePersona.displayName,
-                    style = if (activePersona == AssistantPersona.YHWACH) {
-                        MaterialTheme.typography.headlineLarge.copy(
-                            fontFamily = FontFamily.Serif,
-                            fontStyle = FontStyle.Italic,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    } else {
-                        MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold)
-                    },
-                    color = palette.brightAccent
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                    color = LavenderGlow
                 )
                 Text(
-                    text = activePersona.subtitle,
+                    text = stringResource(R.string.arushi_subtitle),
                     style = MaterialTheme.typography.titleSmall,
-                    color = palette.textSecondary
+                    color = TextSecondary
                 )
                 Text(
-                    text = if (activePersona == AssistantPersona.YHWACH) {
-                        "Sovereign AI companion with ElevenLabs custom voice synthesis, persistent memory, all-seeing live vision, and direct Android automation."
-                    } else {
-                        "Expressive animated AI companion with real-time lip-sync & blush expressions, Leda female voice, live camera vision, persistent memory, and Android automation."
-                    },
+                    text = "Expressive animated AI companion with real-time lip-sync & blush expressions, Leda natural voice, live camera vision, photo & PDF inspection, Crowd Shield Voice ID, persistent memory, and hands-free Android automation.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary,
+                    color = TextSecondary,
                     textAlign = TextAlign.Center
-                )
-            }
-        }
-
-        Surface(
-            color = palette.card,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.6f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .clickable {
-                    runCatching {
-                        val intent = Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://elevenlabs.io/voices/$resolvedVoice")
-                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                        context.startActivity(intent)
-                    }
-                }
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = null,
-                    tint = palette.brightAccent,
-                    modifier = Modifier.size(26.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Yhwach ElevenLabs Custom Voice",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = palette.brightAccent
-                    )
-                    Text(
-                        text = "Voice ID: $resolvedVoice",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textPrimary
-                    )
-                    Text(
-                        text = "https://elevenlabs.io/voices/$resolvedVoice",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.OpenInNew,
-                    contentDescription = "Open ElevenLabs link",
-                    tint = palette.primaryAccent
                 )
             }
         }
@@ -1158,12 +973,12 @@ fun YhwachAboutTabView(
         Button(
             onClick = onOpenApiConfig,
             colors = ButtonDefaults.buttonColors(
-                containerColor = palette.primaryAccent,
-                contentColor = palette.buttonContentOnAccent
+                containerColor = ElectricViolet,
+                contentColor = TextPrimary
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Configure API & ElevenLabs Keys")
+            Text("Configure Gemini API Key")
         }
     }
 }

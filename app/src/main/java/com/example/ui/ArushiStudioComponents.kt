@@ -59,7 +59,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,8 +83,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,17 +90,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.actions.DeviceActionResult
-import com.example.data.AssistantPersona
-import com.example.data.PersonaPalette
 import com.example.live.AssistantState
 import com.example.media.ArushiAttachment
 import com.example.media.AttachmentKind
 import com.example.ui.theme.AmberConnecting
 import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.LocalPersonaPalette
+import com.example.ui.theme.LavenderGlow
+import com.example.ui.theme.NeonViolet
+import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianCardBorder
+import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 
-enum class YhwachTab(val label: String, val icon: ImageVector) {
+enum class ArushiTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Home),
     CHAT("Chat", Icons.AutoMirrored.Rounded.Chat),
     TASKS("Tasks", Icons.Rounded.TaskAlt),
@@ -113,84 +117,14 @@ enum class YhwachTab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun PersonaSwitcherPill(
-    activePersona: AssistantPersona,
-    onSelectPersona: (AssistantPersona) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalPersonaPalette.current
-    Surface(
-        color = palette.backgroundDeep.copy(alpha = 0.92f),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, palette.cardBorder.copy(alpha = 0.85f)),
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            AssistantPersona.entries.forEach { persona ->
-                val selected = persona == activePersona
-                val personaTheme = PersonaPalette.forPersona(persona)
-                Surface(
-                    color = if (selected) personaTheme.primaryAccent.copy(alpha = 0.22f) else Color.Transparent,
-                    shape = RoundedCornerShape(13.dp),
-                    border = if (selected) {
-                        BorderStroke(1.dp, personaTheme.brightAccent.copy(alpha = 0.88f))
-                    } else {
-                        null
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(13.dp))
-                        .clickable { onSelectPersona(persona) }
-                        .minimumInteractiveComponentSize()
-                        .testTag("switch_persona_${persona.id}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (persona == AssistantPersona.ARUSHI) {
-                                Icons.Rounded.AutoAwesome
-                            } else {
-                                Icons.Rounded.Visibility
-                            },
-                            contentDescription = null,
-                            tint = if (selected) personaTheme.brightAccent else palette.textMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = persona.displayName,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) personaTheme.brightAccent else palette.textSecondary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun YhwachLeftSidebar(
-    activePersona: AssistantPersona,
-    selectedTab: YhwachTab,
+fun ArushiLeftSidebar(
+    selectedTab: ArushiTab,
     assistantState: AssistantState,
     hasCredentials: Boolean,
-    onSelectPersona: (AssistantPersona) -> Unit,
-    onSelectTab: (YhwachTab) -> Unit,
+    onSelectTab: (ArushiTab) -> Unit,
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     Column(
         modifier = modifier
             .width(204.dp)
@@ -199,60 +133,45 @@ fun YhwachLeftSidebar(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Surface(
-            color = palette.surface.copy(alpha = 0.88f),
+            color = ObsidianSurface.copy(alpha = 0.88f),
             shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, palette.cardBorder.copy(alpha = 0.72f)),
+            border = BorderStroke(1.dp, ObsidianCardBorder.copy(alpha = 0.72f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                PersonaEmblem(persona = activePersona, modifier = Modifier.size(48.dp))
+                ArushiEmblem(modifier = Modifier.size(48.dp))
 
                 Text(
-                    text = activePersona.displayName,
-                    style = if (activePersona == AssistantPersona.YHWACH) {
-                        MaterialTheme.typography.headlineMedium.copy(
-                            fontFamily = FontFamily.Serif,
-                            fontStyle = FontStyle.Italic,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 24.sp
-                        )
-                    } else {
-                        MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 24.sp
-                        )
-                    },
-                    color = palette.brightAccent
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp
+                    ),
+                    color = LavenderGlow
                 )
                 Text(
-                    text = activePersona.subtitle,
+                    text = stringResource(R.string.arushi_subtitle),
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary,
+                    color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.height(2.dp))
-                PersonaSwitcherPill(
-                    activePersona = activePersona,
-                    onSelectPersona = onSelectPersona,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                YhwachTab.entries.forEach { tab ->
+                ArushiTab.entries.forEach { tab ->
                     val selected = tab == selectedTab
                     Surface(
-                        color = if (selected) palette.primaryAccent.copy(alpha = 0.16f) else Color.Transparent,
+                        color = if (selected) ElectricViolet.copy(alpha = 0.16f) else Color.Transparent,
                         shape = RoundedCornerShape(14.dp),
                         border = if (selected) {
                             BorderStroke(
                                 1.2.dp,
-                                Brush.linearGradient(listOf(palette.brightAccent, palette.primaryAccent, palette.dimAccent))
+                                Brush.linearGradient(listOf(LavenderGlow, ElectricViolet, NeonViolet))
                             )
                         } else {
                             null
@@ -264,8 +183,8 @@ fun YhwachLeftSidebar(
                                     Modifier.shadow(
                                         elevation = 10.dp,
                                         shape = RoundedCornerShape(14.dp),
-                                        ambientColor = palette.primaryAccent,
-                                        spotColor = palette.primaryAccent
+                                        ambientColor = ElectricViolet,
+                                        spotColor = ElectricViolet
                                     )
                                 } else {
                                     Modifier
@@ -284,14 +203,14 @@ fun YhwachLeftSidebar(
                             Icon(
                                 imageVector = tab.icon,
                                 contentDescription = null,
-                                tint = if (selected) palette.brightAccent else palette.textSecondary,
+                                tint = if (selected) LavenderGlow else TextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = tab.label,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) palette.textPrimary else palette.textSecondary
+                                color = if (selected) TextPrimary else TextSecondary
                             )
                         }
                     }
@@ -299,7 +218,7 @@ fun YhwachLeftSidebar(
             }
         }
 
-        YhwachStatusPill(
+        ArushiStatusPill(
             assistantState = assistantState,
             hasCredentials = hasCredentials,
             onClick = onOpenDiagnostics,
@@ -309,18 +228,15 @@ fun YhwachLeftSidebar(
 }
 
 @Composable
-fun YhwachCompactTopBar(
-    activePersona: AssistantPersona,
-    selectedTab: YhwachTab,
+fun ArushiCompactTopBar(
+    selectedTab: ArushiTab,
     assistantState: AssistantState,
     hasCredentials: Boolean,
     hasSavedHistory: Boolean,
-    onSelectPersona: (AssistantPersona) -> Unit,
-    onSelectTab: (YhwachTab) -> Unit,
+    onSelectTab: (ArushiTab) -> Unit,
     onOpenHistory: () -> Unit,
     onOpenApiKey: () -> Unit
 ) {
-    val palette = LocalPersonaPalette.current
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -334,25 +250,17 @@ fun YhwachCompactTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PersonaEmblem(persona = activePersona, modifier = Modifier.size(38.dp))
+                ArushiEmblem(modifier = Modifier.size(38.dp))
                 Column {
                     Text(
-                        text = activePersona.displayName,
-                        style = if (activePersona == AssistantPersona.YHWACH) {
-                            MaterialTheme.typography.titleLarge.copy(
-                                fontFamily = FontFamily.Serif,
-                                fontStyle = FontStyle.Italic,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        } else {
-                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                        },
-                        color = palette.brightAccent
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = LavenderGlow
                     )
                     Text(
-                        text = activePersona.subtitle,
+                        text = stringResource(R.string.arushi_subtitle),
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary
+                        color = TextSecondary
                     )
                 }
             }
@@ -361,7 +269,7 @@ fun YhwachCompactTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                YhwachCompactStatusBadge(
+                ArushiCompactStatusBadge(
                     assistantState = assistantState,
                     hasCredentials = hasCredentials
                 )
@@ -371,10 +279,10 @@ fun YhwachCompactTopBar(
                         .size(40.dp)
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .background(palette.card.copy(alpha = 0.85f))
+                        .background(ObsidianCard.copy(alpha = 0.85f))
                         .border(
                             1.dp,
-                            if (hasSavedHistory) palette.primaryAccent.copy(alpha = 0.55f) else palette.cardBorder,
+                            if (hasSavedHistory) ElectricViolet.copy(alpha = 0.55f) else ObsidianCardBorder,
                             CircleShape
                         )
                         .testTag("history_button")
@@ -382,7 +290,7 @@ fun YhwachCompactTopBar(
                     Icon(
                         imageVector = Icons.Rounded.History,
                         contentDescription = stringResource(R.string.open_history_desc),
-                        tint = if (hasSavedHistory) palette.brightAccent else palette.textSecondary,
+                        tint = if (hasSavedHistory) LavenderGlow else TextSecondary,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -392,7 +300,7 @@ fun YhwachCompactTopBar(
                         .size(40.dp)
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .background(palette.card.copy(alpha = 0.85f))
+                        .background(ObsidianCard.copy(alpha = 0.85f))
                         .border(
                             1.dp,
                             if (hasCredentials) EmeraldOnline.copy(alpha = 0.5f) else AmberConnecting.copy(alpha = 0.7f),
@@ -403,33 +311,26 @@ fun YhwachCompactTopBar(
                     Icon(
                         imageVector = Icons.Rounded.Key,
                         contentDescription = stringResource(R.string.api_key_update_desc),
-                        tint = if (hasCredentials) palette.brightAccent else AmberConnecting,
+                        tint = if (hasCredentials) LavenderGlow else AmberConnecting,
                         modifier = Modifier.size(19.dp)
                     )
                 }
             }
         }
 
-        // Instant Persona Switcher on Phone Screen (Arushi ⇄ Yhwach)
-        PersonaSwitcherPill(
-            activePersona = activePersona,
-            onSelectPersona = onSelectPersona,
-            modifier = Modifier.fillMaxWidth()
-        )
-
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(YhwachTab.entries) { tab ->
+            items(ArushiTab.entries) { tab ->
                 val selected = tab == selectedTab
                 Surface(
-                    color = if (selected) palette.primaryAccent.copy(alpha = 0.18f) else palette.card.copy(alpha = 0.76f),
+                    color = if (selected) ElectricViolet.copy(alpha = 0.18f) else ObsidianCard.copy(alpha = 0.76f),
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (selected) palette.brightAccent else palette.cardBorder.copy(alpha = 0.75f)
+                        if (selected) LavenderGlow else ObsidianCardBorder.copy(alpha = 0.75f)
                     ),
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
@@ -445,13 +346,13 @@ fun YhwachCompactTopBar(
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = null,
-                            tint = if (selected) palette.brightAccent else palette.textSecondary,
+                            tint = if (selected) LavenderGlow else TextSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) palette.textPrimary else palette.textSecondary
+                            color = if (selected) TextPrimary else TextSecondary
                         )
                     }
                 }
@@ -461,21 +362,20 @@ fun YhwachCompactTopBar(
 }
 
 @Composable
-private fun YhwachCompactStatusBadge(
+private fun ArushiCompactStatusBadge(
     assistantState: AssistantState,
     hasCredentials: Boolean
 ) {
-    val palette = LocalPersonaPalette.current
     val (dotColor, text) = when {
-        !hasCredentials -> AmberConnecting to "Keys Needed"
+        !hasCredentials -> AmberConnecting to "Key Needed"
         assistantState == AssistantState.LISTENING -> EmeraldOnline to "Listening"
-        assistantState == AssistantState.SPEAKING -> palette.brightAccent to "Speaking"
+        assistantState == AssistantState.SPEAKING -> LavenderGlow to "Speaking"
         assistantState == AssistantState.CONNECTING -> AmberConnecting to "Connecting"
         assistantState == AssistantState.ERROR -> CrimsonError to "Error"
         else -> EmeraldOnline to "Online"
     }
     Surface(
-        color = palette.card.copy(alpha = 0.85f),
+        color = ObsidianCard.copy(alpha = 0.85f),
         shape = RoundedCornerShape(50),
         border = BorderStroke(1.dp, dotColor.copy(alpha = 0.45f))
     ) {
@@ -493,25 +393,24 @@ private fun YhwachCompactStatusBadge(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.textPrimary
+                color = TextPrimary
             )
         }
     }
 }
 
 @Composable
-fun YhwachStatusPill(
+fun ArushiStatusPill(
     assistantState: AssistantState,
     hasCredentials: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     val (dotColor, title, sub) = when {
-        !hasCredentials -> Triple(AmberConnecting, "Setup Required", "Add Gemini / Voice key")
+        !hasCredentials -> Triple(AmberConnecting, "Setup Required", "Add Gemini API key")
         assistantState == AssistantState.LISTENING -> Triple(EmeraldOnline, "Online", "Listening to you…")
-        assistantState == AssistantState.SPEAKING -> Triple(palette.brightAccent, "Online", "Speaking aloud…")
-        assistantState == AssistantState.CONNECTING -> Triple(AmberConnecting, "Connecting", "Awakening voice…")
+        assistantState == AssistantState.SPEAKING -> Triple(LavenderGlow, "Online", "Speaking aloud…")
+        assistantState == AssistantState.CONNECTING -> Triple(AmberConnecting, "Connecting", "Waking Arushi…")
         assistantState == AssistantState.ERROR -> Triple(CrimsonError, "Issue", "Tap for audio logs")
         else -> Triple(EmeraldOnline, "Online", "Ready to assist…")
     }
@@ -528,9 +427,9 @@ fun YhwachStatusPill(
     )
 
     Surface(
-        color = palette.card.copy(alpha = 0.88f),
+        color = ObsidianCard.copy(alpha = 0.88f),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, palette.dimAccent.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.7f)),
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
@@ -544,7 +443,7 @@ fun YhwachStatusPill(
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
                 contentDescription = null,
-                tint = palette.brightAccent,
+                tint = LavenderGlow,
                 modifier = Modifier.size(26.dp)
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -567,7 +466,7 @@ fun YhwachStatusPill(
                 Text(
                     text = sub,
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary,
+                    color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -577,27 +476,26 @@ fun YhwachStatusPill(
 }
 
 @Composable
-fun YhwachQuickActionsPanel(
+fun ArushiQuickActionsPanel(
     onAskAnything: () -> Unit,
     onSetTask: () -> Unit,
     onExplainSomething: () -> Unit,
-    onSummonCompanion: () -> Unit,
+    onOpenCompanion: () -> Unit,
     onJustTalk: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     val actions = listOf(
         Triple("Ask Anything", Icons.Rounded.ChatBubbleOutline, onAskAnything),
         Triple("Set a Task", Icons.Rounded.EditNote, onSetTask),
         Triple("Explain Something", Icons.Rounded.School, onExplainSomething),
-        Triple("Summon Companion", Icons.Rounded.Groups, onSummonCompanion),
+        Triple("Live Vision", Icons.Rounded.Groups, onOpenCompanion),
         Triple("Just Talk", Icons.Rounded.StarOutline, onJustTalk)
     )
 
     Surface(
-        color = palette.surface.copy(alpha = 0.88f),
+        color = ObsidianSurface.copy(alpha = 0.88f),
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, palette.dimAccent.copy(alpha = 0.72f)),
+        border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.72f)),
         modifier = modifier
     ) {
         Column(
@@ -611,22 +509,22 @@ fun YhwachQuickActionsPanel(
                 Icon(
                     imageVector = Icons.Rounded.Bolt,
                     contentDescription = null,
-                    tint = palette.brightAccent,
+                    tint = LavenderGlow,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = "Quick Actions",
                     style = MaterialTheme.typography.titleSmall,
-                    color = palette.brightAccent,
+                    color = LavenderGlow,
                     fontWeight = FontWeight.SemiBold
                 )
             }
 
             actions.forEach { (title, icon, onClick) ->
                 Surface(
-                    color = palette.card.copy(alpha = 0.92f),
+                    color = ObsidianCard.copy(alpha = 0.92f),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, palette.cardBorder.copy(alpha = 0.65f)),
+                    border = BorderStroke(1.dp, ObsidianCardBorder.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
@@ -642,13 +540,13 @@ fun YhwachQuickActionsPanel(
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = palette.brightAccent,
+                            tint = LavenderGlow,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = title,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textPrimary,
+                            color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -660,15 +558,19 @@ fun YhwachQuickActionsPanel(
 }
 
 @Composable
-fun YhwachPersonalityPanel(
-    activePersona: AssistantPersona,
+fun ArushiPersonalityPanel(
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
+    val traits = listOf(
+        "Warm & Playful",
+        "Expressive & Caring",
+        "Smart Action Helper",
+        "Always Remembering"
+    )
     Surface(
-        color = palette.surface.copy(alpha = 0.88f),
+        color = ObsidianSurface.copy(alpha = 0.88f),
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, palette.dimAccent.copy(alpha = 0.72f)),
+        border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.72f)),
         modifier = modifier
     ) {
         Column(
@@ -682,18 +584,18 @@ fun YhwachPersonalityPanel(
                 Icon(
                     imageVector = Icons.Rounded.WorkspacePremium,
                     contentDescription = null,
-                    tint = palette.brightAccent,
+                    tint = LavenderGlow,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = "My Personality",
                     style = MaterialTheme.typography.titleSmall,
-                    color = palette.brightAccent,
+                    color = LavenderGlow,
                     fontWeight = FontWeight.SemiBold
                 )
             }
 
-            activePersona.traits.forEach { trait ->
+            traits.forEach { trait ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -701,13 +603,13 @@ fun YhwachPersonalityPanel(
                     Icon(
                         imageVector = Icons.Rounded.CheckCircleOutline,
                         contentDescription = null,
-                        tint = palette.primaryAccent,
+                        tint = ElectricViolet,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = trait,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textPrimary
+                        color = TextPrimary
                     )
                 }
             }
@@ -716,8 +618,7 @@ fun YhwachPersonalityPanel(
 }
 
 @Composable
-fun YhwachCommandBar(
-    activePersona: AssistantPersona,
+fun ArushiCommandBar(
     messageText: String,
     onMessageChange: (String) -> Unit,
     onSendMessage: () -> Unit,
@@ -733,16 +634,15 @@ fun YhwachCommandBar(
     onClearAttachment: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     val isLive = assistantState == AssistantState.CONNECTING ||
         assistantState == AssistantState.LISTENING ||
         assistantState == AssistantState.SPEAKING
 
     val voiceBorderColor = when {
         assistantState == AssistantState.LISTENING -> EmeraldOnline
-        assistantState == AssistantState.SPEAKING -> palette.brightAccent
+        assistantState == AssistantState.SPEAKING -> LavenderGlow
         assistantState == AssistantState.CONNECTING -> AmberConnecting
-        else -> palette.dimAccent
+        else -> NeonViolet
     }
 
     Column(
@@ -751,9 +651,9 @@ fun YhwachCommandBar(
     ) {
         if (isProcessingAttachment || attachment != null) {
             Surface(
-                color = palette.card.copy(alpha = 0.94f),
+                color = ObsidianCard.copy(alpha = 0.94f),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.6f)),
+                border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -765,19 +665,19 @@ fun YhwachCommandBar(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = palette.brightAccent
+                            color = LavenderGlow
                         )
                         Text(
-                            text = "Preparing file for ${activePersona.displayName}…",
+                            text = "Preparing file for Arushi…",
                             style = MaterialTheme.typography.labelLarge,
-                            color = palette.brightAccent
+                            color = LavenderGlow
                         )
                     } else if (attachment != null) {
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(palette.backgroundDeep),
+                                .background(ObsidianDeep),
                             contentAlignment = Alignment.Center
                         ) {
                             if (attachment.previewBitmap != null) {
@@ -795,7 +695,7 @@ fun YhwachCommandBar(
                                         Icons.Rounded.AttachFile
                                     },
                                     contentDescription = null,
-                                    tint = palette.brightAccent,
+                                    tint = LavenderGlow,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -803,13 +703,13 @@ fun YhwachCommandBar(
                         Text(
                             text = attachment.displayName,
                             style = MaterialTheme.typography.labelLarge,
-                            color = palette.textPrimary,
+                            color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = onExplainAttachment) {
-                            Text(stringResource(R.string.explain_attachment), color = palette.brightAccent)
+                            Text(stringResource(R.string.explain_attachment), color = LavenderGlow)
                         }
                         IconButton(
                             onClick = onClearAttachment,
@@ -818,7 +718,7 @@ fun YhwachCommandBar(
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.clear_attachment_desc),
-                                tint = palette.textMuted,
+                                tint = TextMuted,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -833,15 +733,15 @@ fun YhwachCommandBar(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
-                color = palette.surface.copy(alpha = 0.92f),
+                color = ObsidianSurface.copy(alpha = 0.92f),
                 shape = RoundedCornerShape(22.dp),
                 border = BorderStroke(
                     1.2.dp,
                     Brush.horizontalGradient(
                         listOf(
-                            palette.primaryAccent.copy(alpha = 0.78f),
-                            palette.dimAccent.copy(alpha = 0.55f),
-                            palette.primaryAccent.copy(alpha = 0.78f)
+                            ElectricViolet.copy(alpha = 0.78f),
+                            NeonViolet.copy(alpha = 0.55f),
+                            ElectricViolet.copy(alpha = 0.78f)
                         )
                     )
                 ),
@@ -865,7 +765,7 @@ fun YhwachCommandBar(
                         Icon(
                             imageVector = Icons.Rounded.AttachFile,
                             contentDescription = stringResource(R.string.upload_media_desc),
-                            tint = palette.brightAccent,
+                            tint = LavenderGlow,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -874,7 +774,7 @@ fun YhwachCommandBar(
                         modifier = Modifier
                             .width(1.dp)
                             .height(22.dp)
-                            .background(palette.cardBorder.copy(alpha = 0.7f))
+                            .background(ObsidianCardBorder.copy(alpha = 0.7f))
                     )
 
                     Spacer(modifier = Modifier.width(10.dp))
@@ -885,9 +785,9 @@ fun YhwachCommandBar(
                     ) {
                         if (messageText.isEmpty()) {
                             Text(
-                                text = "Message ${activePersona.displayName}…",
+                                text = stringResource(R.string.type_message_hint),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = palette.textMuted,
+                                color = TextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -896,8 +796,8 @@ fun YhwachCommandBar(
                             value = messageText,
                             onValueChange = onMessageChange,
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
-                            cursorBrush = SolidColor(palette.brightAccent),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
+                            cursorBrush = SolidColor(LavenderGlow),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { onSendMessage() }),
                             modifier = Modifier
@@ -909,9 +809,9 @@ fun YhwachCommandBar(
                     Spacer(modifier = Modifier.width(6.dp))
 
                     Surface(
-                        color = palette.card,
+                        color = ObsidianCard,
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.75f)),
+                        border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.75f)),
                         modifier = Modifier
                             .size(40.dp)
                             .minimumInteractiveComponentSize()
@@ -927,16 +827,16 @@ fun YhwachCommandBar(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = palette.brightAccent
+                                    color = LavenderGlow
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = "Send message",
                                     tint = if (messageText.isNotBlank() || attachment != null) {
-                                        palette.brightAccent
+                                        LavenderGlow
                                     } else {
-                                        palette.textMuted
+                                        TextMuted
                                     },
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -947,7 +847,7 @@ fun YhwachCommandBar(
             }
 
             Surface(
-                color = if (isLive) voiceBorderColor.copy(alpha = 0.22f) else palette.surface.copy(alpha = 0.92f),
+                color = if (isLive) voiceBorderColor.copy(alpha = 0.22f) else ObsidianSurface.copy(alpha = 0.92f),
                 shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.3.dp, voiceBorderColor),
                 modifier = Modifier
@@ -970,19 +870,19 @@ fun YhwachCommandBar(
                         } else {
                             stringResource(R.string.mic_button_start)
                         },
-                        tint = if (isLive) voiceBorderColor else palette.brightAccent,
+                        tint = if (isLive) voiceBorderColor else LavenderGlow,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = when {
-                            !hasCredentials -> "Setup Keys"
+                            !hasCredentials -> "Add Key"
                             !hasMicPermission -> "Allow Mic"
                             isLive -> stringResource(R.string.mic_button_stop)
                             else -> stringResource(R.string.mic_button_start)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
+                        color = TextPrimary,
                         maxLines = 1
                     )
                 }
@@ -992,8 +892,7 @@ fun YhwachCommandBar(
 }
 
 @Composable
-fun YhwachAlertBannerStrip(
-    activePersona: AssistantPersona,
+fun ArushiAlertBannerStrip(
     needsApiKeyCard: Boolean,
     hasMicPermission: Boolean,
     micPermissionPermanentlyDenied: Boolean,
@@ -1023,7 +922,6 @@ fun YhwachAlertBannerStrip(
     onOpenAccessibility: () -> Unit,
     onDismissWhatsAppAutoSend: () -> Unit
 ) {
-    val palette = LocalPersonaPalette.current
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth()
@@ -1032,8 +930,8 @@ fun YhwachAlertBannerStrip(
             AlertCardRow(
                 icon = Icons.Rounded.Key,
                 accent = AmberConnecting,
-                text = "Add your Gemini key (and optional ElevenLabs key) to talk with ${activePersona.displayName}.",
-                ctaLabel = "Enter Keys",
+                text = "Add your Gemini API key to talk with Arushi.",
+                ctaLabel = "Enter Key",
                 onCta = onOpenApiKey,
                 testTag = "open_api_key_card_button"
             )
@@ -1042,11 +940,11 @@ fun YhwachAlertBannerStrip(
         AnimatedVisibility(visible = !hasMicPermission && needsApiKeyCard.not(), enter = fadeIn(), exit = fadeOut()) {
             AlertCardRow(
                 icon = Icons.Rounded.GraphicEq,
-                accent = palette.primaryAccent,
+                accent = ElectricViolet,
                 text = if (micPermissionPermanentlyDenied) {
-                    "Microphone is blocked in Android settings. Open Settings so ${activePersona.displayName} can hear you."
+                    "Microphone is blocked in Android settings. Open Settings so Arushi can hear you."
                 } else {
-                    "Microphone access is required so ${activePersona.displayName} can hear your voice commands."
+                    stringResource(R.string.mic_permission_rationale)
                 },
                 ctaLabel = if (micPermissionPermanentlyDenied) "Settings" else stringResource(R.string.grant_mic_permission),
                 onCta = if (micPermissionPermanentlyDenied) onOpenAppSettings else onRequestMic,
@@ -1057,8 +955,8 @@ fun YhwachAlertBannerStrip(
         AnimatedVisibility(visible = showVoiceSetupBanner, enter = fadeIn(), exit = fadeOut()) {
             AlertCardRow(
                 icon = Icons.Rounded.VerifiedUser,
-                accent = palette.brightAccent,
-                text = "Set up your Voice ID so ${activePersona.displayName} confirms your voice first and ignores crowd voices.",
+                accent = LavenderGlow,
+                text = stringResource(R.string.voice_id_setup_banner),
                 ctaLabel = stringResource(R.string.voice_id_setup_cta),
                 onCta = onOpenVoiceId,
                 secondaryLabel = "Later",
@@ -1113,7 +1011,7 @@ fun YhwachAlertBannerStrip(
         ) {
             AlertCardRow(
                 icon = Icons.Rounded.AutoAwesome,
-                accent = palette.brightAccent,
+                accent = LavenderGlow,
                 text = stringResource(R.string.whatsapp_autosend_rationale),
                 ctaLabel = stringResource(R.string.enable_whatsapp_autosend_btn),
                 onCta = onOpenAccessibility,
@@ -1157,7 +1055,7 @@ fun YhwachAlertBannerStrip(
                         Text(
                             text = "${action.toolName}: ${action.summary}",
                             style = MaterialTheme.typography.labelLarge,
-                            color = palette.textPrimary,
+                            color = TextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1193,7 +1091,7 @@ fun YhwachAlertBannerStrip(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = onOpenApiKey) {
-                        Text("Keys", color = palette.brightAccent)
+                        Text("Key", color = LavenderGlow)
                     }
                 }
             }
@@ -1212,9 +1110,8 @@ private fun AlertCardRow(
     onSecondary: (() -> Unit)? = null,
     testTag: String
 ) {
-    val palette = LocalPersonaPalette.current
     Surface(
-        color = palette.card.copy(alpha = 0.92f),
+        color = ObsidianCard.copy(alpha = 0.92f),
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
         modifier = Modifier.fillMaxWidth()
@@ -1233,19 +1130,19 @@ private fun AlertCardRow(
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodySmall,
-                color = palette.textPrimary,
+                color = TextPrimary,
                 modifier = Modifier.weight(1f)
             )
             if (secondaryLabel != null && onSecondary != null) {
                 TextButton(onClick = onSecondary) {
-                    Text(secondaryLabel, color = palette.textMuted)
+                    Text(secondaryLabel, color = TextMuted)
                 }
             }
             Button(
                 onClick = onCta,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accent,
-                    contentColor = Color(0xFF060508)
+                    contentColor = ObsidianDeep
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier

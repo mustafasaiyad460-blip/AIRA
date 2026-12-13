@@ -20,11 +20,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import com.example.live.AssistantState
-import com.example.ui.theme.AlmightyCrimson
 import com.example.ui.theme.AmberConnecting
 import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.LocalPersonaPalette
+import com.example.ui.theme.LavenderGlow
+import com.example.ui.theme.NeonMagenta
+import com.example.ui.theme.RoseGlow
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -36,7 +38,6 @@ fun ArushiAudioWaveform(
     speakerLevel: Float,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPersonaPalette.current
     var phase by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var startNanos = 0L
@@ -63,13 +64,13 @@ fun ArushiAudioWaveform(
 
     val primaryAccent = when {
         assistantState == AssistantState.ERROR -> CrimsonError
-        emotion == ArushiEmotion.ANGRY -> AlmightyCrimson
-        isAudioOut -> palette.secondaryAccent
+        emotion == ArushiEmotion.ANGRY -> RoseGlow
+        isAudioOut -> NeonMagenta
         assistantState == AssistantState.LISTENING -> EmeraldOnline
         assistantState == AssistantState.CONNECTING -> AmberConnecting
-        else -> palette.primaryAccent
+        else -> ElectricViolet
     }
-    val secondaryAccent = if (isAudioOut) palette.brightAccent else palette.primaryAccent
+    val secondaryAccent = if (isAudioOut) LavenderGlow else ElectricViolet
 
     Canvas(
         modifier = modifier

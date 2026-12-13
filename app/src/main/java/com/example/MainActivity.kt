@@ -4,8 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.firebase.configureAppCheck
 import com.example.ui.ArushiScreen
@@ -18,12 +16,11 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Configure Firebase App Check with launch intent before any UI or Firebase calls
         configureAppCheck(this, intent)
 
-        // STEP 2: Enable edge-to-edge and render Arushi / Yhwach voice-first UI
+        // STEP 2: Enable edge-to-edge and render Arushi voice-first UI
         enableEdgeToEdge()
         setContent {
             val arushiViewModel: ArushiViewModel = viewModel()
-            val activePersona by arushiViewModel.activePersona.collectAsStateWithLifecycle()
-            ArushiTheme(persona = activePersona) {
+            ArushiTheme {
                 ArushiScreen(viewModel = arushiViewModel)
             }
         }

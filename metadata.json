@@ -1,6 +1,6 @@
 {
-  "name": "Yhwach",
-  "description": "Yhwach — The Almighty AI Assistant with custom ElevenLabs voice, live camera vision, and hands-free Android actions.",
+  "name": "Arushi",
+  "description": "Arushi — Expressive AI voice companion with real-time lip-sync portraits, live camera vision, document analysis, Crowd Shield Voice ID, persistent memory, and hands-free Android actions.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

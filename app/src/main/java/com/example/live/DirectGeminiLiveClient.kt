@@ -87,7 +87,7 @@ class DirectGeminiLiveClient(
     suspend fun connect(
         apiKey: String,
         systemPrompt: String,
-        voiceName: String = "Charon",
+        voiceName: String = "Leda",
         listener: DirectGeminiLiveListener
     ): String {
         val trimmedKey = apiKey.trim()

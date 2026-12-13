@@ -21,7 +21,6 @@ import com.example.audio.VoiceLockStrictness
 import com.example.audio.VoiceProfile
 import com.example.audio.VoiceprintEngine
 import com.example.data.ApiKeyRepository
-import com.example.data.AssistantPersona
 import com.example.data.VoiceProfileRepository
 import com.example.data.memory.ArushiMemoryRepository
 import com.example.data.memory.ConversationMessageEntity
@@ -98,7 +97,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         logger = logger
     )
 
-    val activePersona: StateFlow<AssistantPersona> = liveManager.activePersona
     val assistantState: StateFlow<AssistantState> = liveManager.assistantState
     val emotion: StateFlow<com.example.ui.ArushiEmotion> = liveManager.emotion
     val errorMessage: StateFlow<String?> = liveManager.errorMessage
@@ -154,20 +152,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val _savedApiKey = MutableStateFlow("")
     val savedApiKey: StateFlow<String> = _savedApiKey.asStateFlow()
 
-    val savedElevenLabsApiKey: StateFlow<String> =
-        apiKeyRepository.elevenLabsApiKeyFlow.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = ""
-        )
-
-    val savedElevenLabsVoiceId: StateFlow<String> =
-        apiKeyRepository.elevenLabsVoiceIdFlow.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = ApiKeyRepository.DEFAULT_ELEVENLABS_VOICE_ID
-        )
-
     private val _isApiKeyLoaded = MutableStateFlow(false)
     val isApiKeyLoaded: StateFlow<Boolean> = _isApiKeyLoaded.asStateFlow()
 
@@ -195,11 +179,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             voiceProfileRepository.voiceProfileFlow.collect { profile ->
                 liveManager.updateActiveVoiceProfile(profile)
-            }
-        }
-        viewModelScope.launch {
-            apiKeyRepository.personaFlow.collect { savedPersona ->
-                liveManager.setInitialPersona(savedPersona)
             }
         }
         viewModelScope.launch {
@@ -233,13 +212,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun selectPersona(persona: AssistantPersona) {
-        viewModelScope.launch {
-            apiKeyRepository.savePersona(persona)
-        }
-        liveManager.switchPersona(persona)
-    }
-
     fun openApiKeyDialog() {
         _showApiKeyDialog.value = true
     }
@@ -260,28 +232,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             if (connectAfterSave && _hasMicPermission.value) {
                 liveManager.startSession()
             }
-        }
-    }
-
-    fun saveElevenLabsConfig(rawKey: String, rawVoiceId: String = ApiKeyRepository.DEFAULT_ELEVENLABS_VOICE_ID) {
-        viewModelScope.launch {
-            apiKeyRepository.saveElevenLabsConfig(rawKey, rawVoiceId)
-            val resolvedVoice = rawVoiceId.trim().ifEmpty { ApiKeyRepository.DEFAULT_ELEVENLABS_VOICE_ID }
-            logger.log(
-                "ELEVENLABS",
-                if (rawKey.trim().isNotEmpty()) {
-                    "Saved ElevenLabs key & voiceId=$resolvedVoice"
-                } else {
-                    "Updated ElevenLabs voiceId=$resolvedVoice"
-                }
-            )
-        }
-    }
-
-    fun clearElevenLabsApiKey() {
-        viewModelScope.launch {
-            apiKeyRepository.clearElevenLabsApiKey()
-            logger.log("ELEVENLABS", "Cleared saved ElevenLabs API key")
         }
     }
 
@@ -656,7 +606,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
 
             val stepFrames = mutableListOf<FrameFeatures>()
             var stepFinished = false
-            val requiredFramesPerStep = 65 // ~0.85s of voiced speech per sample for accurate formant calibration
+            val requiredFramesPerStep = 65
             _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
                 isRecordingStep = true,
                 isTestingVoice = false,
@@ -787,7 +737,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                 if (frames.isEmpty()) {
                     silentChunkStreak++
                     if (silentChunkStreak >= 2 && window.isNotEmpty()) {
-                        // Reset buffer between speakers/pauses so another person's voice starts clean
                         window.clear()
                     }
                     return@startMicrophoneCapture

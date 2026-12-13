@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import com.example.data.AssistantPersona
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,7 +24,6 @@ class ArushiMemoryRepository(context: Context) {
     private var activeArushiMessageId: Long? = null
     private var lastUserSnippet: String = ""
     private var lastArushiSnippet: String = ""
-    private var lastPersonaLabel: String = "Yhwach"
 
     val recentMessagesFlow: Flow<List<ConversationMessageEntity>> =
         dao.observeRecentMessages(150).map { it.reversed() }
@@ -79,8 +77,7 @@ class ArushiMemoryRepository(context: Context) {
 
     fun recordArushiResponse(
         fullText: String,
-        emotionName: String,
-        persona: AssistantPersona = AssistantPersona.YHWACH
+        emotionName: String
     ) {
         val cleaned = fullText.trim()
         if (cleaned.isEmpty()) return
@@ -89,8 +86,7 @@ class ArushiMemoryRepository(context: Context) {
             writeMutex.withLock {
                 val now = System.currentTimeMillis()
                 lastArushiSnippet = cleaned
-                lastPersonaLabel = persona.displayName
-                // Once the assistant responds, the previous user utterance is finalized
+                // Once Arushi responds, the previous user utterance is finalized
                 activeUserMessageId = null
 
                 val existingId = activeArushiMessageId
@@ -100,7 +96,7 @@ class ArushiMemoryRepository(context: Context) {
                     activeArushiMessageId = dao.insertMessage(
                         ConversationMessageEntity(
                             sessionId = activeSessionId,
-                            role = persona.id,
+                            role = "arushi",
                             text = cleaned,
                             emotion = emotionName,
                             timestamp = now
@@ -237,8 +233,7 @@ class ArushiMemoryRepository(context: Context) {
                 val timeLabel = timeFormatter.format(Date(msg.timestamp))
                 val speaker = when (msg.role) {
                     "user" -> "User"
-                    "arushi" -> "Arushi"
-                    "yhwach" -> "Yhwach"
+                    "arushi", "yhwach" -> "Arushi"
                     "attachment" -> "Shared File"
                     "action" -> "Action"
                     else -> msg.role
@@ -264,7 +259,7 @@ class ArushiMemoryRepository(context: Context) {
             }
             if (lastArushiSnippet.isNotBlank()) {
                 if (isNotEmpty()) append(" | ")
-                append("$lastPersonaLabel replied: \"").append(lastArushiSnippet.take(180)).append("\"")
+                append("Arushi replied: \"").append(lastArushiSnippet.take(180)).append("\"")
             }
         }
         dao.upsertFact(
