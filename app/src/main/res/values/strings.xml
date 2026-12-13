@@ -67,4 +67,12 @@
     <string name="voice_id_stop_test_btn">Stop Voice Test</string>
     <string name="voice_id_rerecord_btn">Re-record My Voice</string>
     <string name="voice_id_delete_btn">Remove Voice ID</string>
+    <string name="whatsapp_autosend_service_label">Arushi WhatsApp Auto-Send</string>
+    <string name="whatsapp_autosend_service_desc">Optional helper that taps Send automatically inside WhatsApp only right after you ask Arushi to message someone.</string>
+    <string name="call_permission_rationale">Allow Phone Call permission so Arushi places calls directly without making you tap Call again.</string>
+    <string name="grant_call_permission">Allow Calls</string>
+    <string name="sms_permission_rationale">Allow SMS permission so Arushi sends text messages automatically for you.</string>
+    <string name="grant_sms_permission">Allow SMS</string>
+    <string name="whatsapp_autosend_rationale">Enable Arushi WhatsApp Auto-Send in Accessibility so WhatsApp messages send automatically after opening.</string>
+    <string name="enable_whatsapp_autosend_btn">Enable Auto-Send</string>
 </resources>

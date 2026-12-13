@@ -17,6 +17,7 @@ import com.example.data.memory.ArushiMemoryRepository
 import com.example.media.ArushiAttachment
 import com.example.media.AttachmentKind
 import com.example.service.ArushiVoiceForegroundService
+import com.example.service.WhatsAppAutoSendCoordinator
 import com.example.ui.ArushiEmotion
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -102,13 +103,16 @@ class ArushiLiveManager(
             MEMORY & CONTINUITY:
             - Call saveMemory(key, category, value) whenever the user shares their name, city, job, preferences, plans/reminders, or asks you to remember anything ("yaad rakhna").
             - You receive persistent user memories and recent conversation history at the start of every session—use them naturally so you always remember their name and exactly where the previous conversation left off.
-            You can also execute safe device actions (sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact, saveMemory).
-            MESSAGING RULES (CRITICAL):
-            - Whenever the user asks to message, text, or write to someone on WhatsApp (e.g., "Rahul ko message karo ki...", "WhatsApp par Mom ko likho..."), NEVER just call openWhatsApp(). Always call sendWhatsAppMessage(recipient, message).
-            - If the user already dictated what to write (or asked you to compose it, e.g., "unhe sorry ka message likh do"), write the complete, natural text in the message parameter right away. Only ask "Kya likhna hai?" if the user hasn't told you what message to write at all.
-            - Use sendSmsMessage(recipient, message) when the user explicitly asks for an SMS / normal text message.
-            - Once sendWhatsAppMessage or sendSmsMessage opens the chat with the message written, tell the user clearly that you opened the chat and wrote the message for them so they just need to tap Send (never falsely claim it was sent without tapping Send).
-            - Never claim any action succeeded unless the tool response confirmed it.
+            You are also a real hands-on Android assistant with live device tools: sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact, saveMemory.
+            MANDATORY DEVICE ACTION RULES (CRITICAL — NEVER VIOLATE):
+            - NEVER just say "Haan khol rahi hoon", "Opening YouTube", "Calling Mom", or "Message bhej diya" in speech without ACTUALLY invoking the corresponding function tool first! Every time the user asks to open an app, make a call, or send a message, invoke the tool IMMEDIATELY in that turn.
+            - APP LAUNCHING: Whenever the user asks to open/start/launch ANY app (e.g., "YouTube open karo", "यूट्यूब खोलो", "Instagram kholo", "Settings open karo", "Spotify chalao", "Camera kholo"), ALWAYS call openApp(appName) immediately (use English app name like "YouTube" or the exact name spoken). Never refuse before calling openApp().
+            - AUTOMATIC CALLING: Whenever the user asks to call someone by name (e.g., "Mom ko call lagao", "Rahul ko phone milao", "Call Papa"), ALWAYS call callContact(contactName) immediately. If they give digits ("98765... par call karo"), call makeCall(phoneNumber). Report honestly from the tool result whether the direct call started or if Call/Contacts permission prompt appeared on screen.
+            - AUTOMATIC MESSAGING:
+              * Whenever the user asks to message, text, or write to someone (e.g., "Rahul ko WhatsApp pe message bhejo ki...", "Mom ko message karo ki main ghar aa raha hoon"), call sendWhatsAppMessage(recipient, message) (or sendSmsMessage if they specifically ask for SMS / normal text message).
+              * If the user dictated what to write or asked you to compose it (e.g., "sorry bol do"), put the complete message text in `message` immediately. Only ask what to write if neither the content nor intent of the message was given.
+              * Read the tool response carefully: if `autoSent=true`, confirm that the message was sent automatically; if `needsAutoSendSetup=true` or `autoSent=false`, tell the user clearly that the chat opened with the message written and they can tap Send (or tap Enable Auto-Send once on screen).
+            - Never claim any action succeeded unless the tool response confirmed `success: true`.
             Avoid explicit, sexual, dangerous, or inappropriate content while maintaining your charm, warmth, and personality.
         """.trimIndent()
     }
@@ -153,18 +157,18 @@ class ArushiLiveManager(
     private val toolDeclarations = listOf(
         FunctionDeclaration(
             name = "sendWhatsAppMessage",
-            description = "Open a specific person's WhatsApp chat and write/pre-fill the complete message text inside WhatsApp so the user can review and tap Send. ALWAYS use this (NOT openWhatsApp) whenever the user asks to message, text, or write to someone on WhatsApp.",
+            description = "Open a specific person's WhatsApp chat, write the complete message text, and automatically send it when WhatsApp Auto-Send is enabled (or leave it ready if disabled). ALWAYS call this immediately whenever the user asks to message, text, or send something on WhatsApp—never call openWhatsApp instead.",
             parameters = mapOf(
                 "recipient" to Schema.string("Contact name (e.g. Rahul, Mom, Ammi) or phone number. Empty string only if no recipient was named."),
-                "message" to Schema.string("The complete message text to write in WhatsApp, in the exact language or style requested.")
+                "message" to Schema.string("The complete message text to send in WhatsApp, in the exact language or style requested.")
             )
         ),
         FunctionDeclaration(
             name = "sendSmsMessage",
-            description = "Open the Android Messages/SMS app for a contact or phone number with the full message text pre-filled.",
+            description = "Automatically send an SMS text message to a contact or phone number directly via Android SMS (or open Messages if permission isn't granted yet).",
             parameters = mapOf(
                 "recipient" to Schema.string("Contact name or phone number."),
-                "message" to Schema.string("The complete SMS text to write.")
+                "message" to Schema.string("The complete SMS text to send.")
             )
         ),
         FunctionDeclaration(
@@ -174,9 +178,9 @@ class ArushiLiveManager(
         ),
         FunctionDeclaration(
             name = "openApp",
-            description = "Open a supported safe Android app by name (such as WhatsApp, YouTube, Instagram, Spotify, Maps, Chrome, Gmail, Phone).",
+            description = "Launch ANY installed Android app by name (e.g., YouTube, WhatsApp, Instagram, Facebook, Telegram, Spotify, Maps, Chrome, Gmail, Camera, Settings, Phone, Messages, Play Store, Paytm, PhonePe, Google Pay, Amazon, Flipkart, Truecaller, or any installed app). ALWAYS call this immediately when the user asks to open or launch an app.",
             parameters = mapOf(
-                "appName" to Schema.string("Name of the app to open, e.g. YouTube, Instagram, Spotify, WhatsApp.")
+                "appName" to Schema.string("Name of the app to open, e.g. YouTube, Instagram, Settings, Camera, Spotify, WhatsApp.")
             )
         ),
         FunctionDeclaration(
@@ -188,16 +192,16 @@ class ArushiLiveManager(
         ),
         FunctionDeclaration(
             name = "makeCall",
-            description = "Open the Android phone dialer with a specific phone number ready to call.",
+            description = "Immediately place a phone call to a specific phone number directly (or open dialer if Call permission hasn't been granted yet).",
             parameters = mapOf(
                 "phoneNumber" to Schema.string("Phone number digits (optionally with leading + country code).")
             )
         ),
         FunctionDeclaration(
             name = "callContact",
-            description = "Search the user's Android contacts by name (e.g. Mom, Mummy, Dad, Rahul) and open the dialer if exactly one match is found.",
+            description = "Look up a person in the user's Android contacts by name (e.g. Mom, Mummy, Papa, Dad, Rahul) and immediately place the phone call directly when one match is found.",
             parameters = mapOf(
-                "contactName" to Schema.string("Name of the contact to look up.")
+                "contactName" to Schema.string("Name of the contact to call.")
             )
         ),
         FunctionDeclaration(
@@ -278,6 +282,21 @@ class ArushiLiveManager(
         val hydratedPrompt = memoryRepository.buildDynamicSystemPrompt(ARUSHI_SYSTEM_PROMPT_TEXT)
 
         try {
+            WhatsAppAutoSendCoordinator.onAutoSent = { recipient ->
+                logger.log("TOOL_EXEC", "WhatsApp message auto-sent to $recipient")
+                val autoSentResult = DeviceActionResult(
+                    success = true,
+                    toolName = "sendWhatsAppMessage",
+                    summary = "WhatsApp auto-sent to $recipient",
+                    payload = buildJsonObject {
+                        put("success", JsonPrimitive(true))
+                        put("autoSent", JsonPrimitive(true))
+                        put("recipient", JsonPrimitive(recipient))
+                    }
+                )
+                _lastAction.value = autoSentResult
+                memoryRepository.recordDeviceActionEvent(autoSentResult.toolName, autoSentResult.summary)
+            }
             ArushiVoiceForegroundService.onStopRequested = {
                 scope.launch {
                     stopSessionInternal(AssistantState.IDLE)
@@ -815,6 +834,25 @@ class ArushiLiveManager(
     fun resumePendingContactAction() {
         val result = deviceActions.resumePendingContactAction() ?: return
         _lastAction.value = result
+        if (result.success) {
+            memoryRepository.recordDeviceActionEvent(result.toolName, result.summary)
+        }
+    }
+
+    fun resumePendingCallAction(permissionGranted: Boolean) {
+        val result = deviceActions.resumePendingCallAction(permissionGranted) ?: return
+        _lastAction.value = result
+        if (result.success) {
+            memoryRepository.recordDeviceActionEvent(result.toolName, result.summary)
+        }
+    }
+
+    fun resumePendingSmsAction(permissionGranted: Boolean) {
+        val result = deviceActions.resumePendingSmsAction(permissionGranted) ?: return
+        _lastAction.value = result
+        if (result.success) {
+            memoryRepository.recordDeviceActionEvent(result.toolName, result.summary)
+        }
     }
 
     fun setEmotionManually(emotion: ArushiEmotion) {
@@ -983,6 +1021,8 @@ class ArushiLiveManager(
         userTurnBuffer.clear()
         memoryRepository.finalizeCurrentTurn()
         ArushiVoiceForegroundService.onStopRequested = null
+        WhatsAppAutoSendCoordinator.onAutoSent = null
+        WhatsAppAutoSendCoordinator.disarm()
         ArushiVoiceForegroundService.stop(context)
         receiveJob?.cancel()
         playbackObserverJob?.cancel()

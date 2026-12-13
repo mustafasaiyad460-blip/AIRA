@@ -63,6 +63,7 @@ import com.example.R
 import com.example.VoiceEnrollmentUiState
 import com.example.audio.VoiceLockStrictness
 import com.example.audio.VoiceProfile
+import com.example.audio.VoiceprintEngine
 import com.example.ui.theme.AmberConnecting
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.ElectricViolet
@@ -152,7 +153,12 @@ fun VoiceIdShieldSheet(
                     )
                     Text(
                         text = if (voiceProfile != null && voiceProfile.enabled) {
-                            "Voice Lock ON • Crowd filtered"
+                            val threshPct = (VoiceprintEngine.effectiveThreshold(voiceProfile) * 100).toInt()
+                            if (voiceProfile.calibratedThreshold != null) {
+                                "Voice Lock ON • Calibrated ($threshPct%)"
+                            } else {
+                                "Voice Lock ON • Tap Re-record for upgraded ID"
+                            }
                         } else if (voiceProfile != null) {
                             "Voice ID saved (currently paused)"
                         } else {

@@ -1,15 +1,21 @@
 package com.example.actions
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.ContactsContract
+import android.provider.MediaStore
+import android.provider.Settings
+import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.example.audio.PipelineLogger
+import com.example.service.WhatsAppAutoSendCoordinator
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -20,7 +26,10 @@ data class DeviceActionResult(
     val toolName: String,
     val summary: String,
     val payload: JsonObject,
-    val needsContactsPermission: Boolean = false
+    val needsContactsPermission: Boolean = false,
+    val needsCallPermission: Boolean = false,
+    val needsSmsPermission: Boolean = false,
+    val needsWhatsAppAutoSendSetup: Boolean = false
 )
 
 data class ContactMatch(
@@ -34,31 +43,120 @@ private sealed interface PendingContactAction {
     data class SmsMessage(val recipient: String, val message: String) : PendingContactAction
 }
 
+private data class PendingCallPlacement(
+    val phoneNumber: String,
+    val displayName: String?
+)
+
+private data class PendingSmsSend(
+    val phoneNumber: String,
+    val displayRecipient: String,
+    val messageText: String
+)
+
 class AndroidDeviceActions(
     private val context: Context,
     private val logger: PipelineLogger,
-    private val onRequestContactsPermission: () -> Unit
+    private val onRequestContactsPermission: () -> Unit,
+    private val onRequestCallPermission: () -> Unit = {},
+    private val onRequestSmsPermission: () -> Unit = {},
+    private val onNeedsWhatsAppAutoSendSetup: () -> Unit = {}
 ) {
     private val allowedApps: Map<String, List<String>> = mapOf(
         "whatsapp" to listOf("com.whatsapp", "com.whatsapp.w4b"),
-        "youtube" to listOf("com.google.android.youtube"),
+        "whatsapp business" to listOf("com.whatsapp.w4b", "com.whatsapp"),
+        "youtube" to listOf("com.google.android.youtube", "com.google.android.apps.youtube.music"),
+        "yt" to listOf("com.google.android.youtube"),
+        "youtube music" to listOf("com.google.android.apps.youtube.music"),
         "instagram" to listOf("com.instagram.android"),
+        "insta" to listOf("com.instagram.android"),
+        "facebook" to listOf("com.facebook.katana", "com.facebook.lite"),
+        "fb" to listOf("com.facebook.katana"),
+        "snapchat" to listOf("com.snapchat.android"),
+        "telegram" to listOf("org.telegram.messenger", "org.thunderdog.challegram"),
+        "twitter" to listOf("com.twitter.android"),
+        "x" to listOf("com.twitter.android"),
         "spotify" to listOf("com.spotify.music"),
         "maps" to listOf("com.google.android.apps.maps"),
         "google maps" to listOf("com.google.android.apps.maps"),
         "chrome" to listOf("com.android.chrome"),
+        "google chrome" to listOf("com.android.chrome"),
         "browser" to listOf("com.android.chrome"),
         "gmail" to listOf("com.google.android.gm"),
-        "phone" to listOf("com.google.android.dialer"),
-        "dialer" to listOf("com.google.android.dialer")
+        "phone" to listOf("com.google.android.dialer", "com.android.dialer"),
+        "dialer" to listOf("com.google.android.dialer", "com.android.dialer"),
+        "messages" to listOf("com.google.android.apps.messaging", "com.android.mms"),
+        "sms" to listOf("com.google.android.apps.messaging", "com.android.mms"),
+        "contacts" to listOf("com.google.android.contacts", "com.android.contacts"),
+        "play store" to listOf("com.android.vending"),
+        "playstore" to listOf("com.android.vending"),
+        "google play" to listOf("com.android.vending"),
+        "calculator" to listOf("com.google.android.calculator", "com.android.calculator2"),
+        "clock" to listOf("com.google.android.deskclock", "com.android.deskclock"),
+        "alarm" to listOf("com.google.android.deskclock", "com.android.deskclock"),
+        "calendar" to listOf("com.google.android.calendar", "com.android.calendar"),
+        "photos" to listOf("com.google.android.apps.photos"),
+        "gallery" to listOf("com.google.android.apps.photos"),
+        "paytm" to listOf("net.one97.paytm"),
+        "phonepe" to listOf("com.phonepe.app"),
+        "google pay" to listOf("com.google.android.apps.nbu.paisa.user"),
+        "gpay" to listOf("com.google.android.apps.nbu.paisa.user"),
+        "amazon" to listOf("in.amazon.mShop.android.shopping", "com.amazon.mShop.android.shopping"),
+        "flipkart" to listOf("com.flipkart.android"),
+        "netflix" to listOf("com.netflix.mediaclient"),
+        "hotstar" to listOf("in.startv.hotstar"),
+        "jiohotstar" to listOf("in.startv.hotstar"),
+        "truecaller" to listOf("com.truecaller")
+    )
+
+    private val hindiAppAliases: Map<String, String> = mapOf(
+        "यूट्यूब" to "youtube",
+        "युट्युब" to "youtube",
+        "व्हाट्सएप" to "whatsapp",
+        "वाट्सएप" to "whatsapp",
+        "वॉट्सऐप" to "whatsapp",
+        "इंस्टाग्राम" to "instagram",
+        "इंस्टा" to "instagram",
+        "फेसबुक" to "facebook",
+        "स्नैपचैट" to "snapchat",
+        "टेलीग्राम" to "telegram",
+        "स्पॉटीफाई" to "spotify",
+        "मैप्स" to "maps",
+        "गूगल मैप्स" to "maps",
+        "क्रोम" to "chrome",
+        "जीमेल" to "gmail",
+        "कैमरा" to "camera",
+        "सेटिंग्स" to "settings",
+        "सेटिंग" to "settings",
+        "प्ले स्टोर" to "play store",
+        "कैलकुलेटर" to "calculator",
+        "अलार्म" to "clock",
+        "घड़ी" to "clock",
+        "कैलेंडर" to "calendar",
+        "गैलरी" to "gallery",
+        "फोटो" to "photos",
+        "कॉन्टैक्ट्स" to "contacts",
+        "मैसेज" to "messages",
+        "फोन" to "phone",
+        "डायलर" to "phone",
+        "पेटीएम" to "paytm",
+        "फोनपे" to "phonepe",
+        "गूगल पे" to "google pay",
+        "अमेज़न" to "amazon",
+        "फ्लिपकार्ट" to "flipkart"
     )
 
     private val appWebFallbacks: Map<String, String> = mapOf(
         "whatsapp" to "https://wa.me/",
         "youtube" to "https://www.youtube.com/",
         "instagram" to "https://www.instagram.com/",
+        "facebook" to "https://www.facebook.com/",
         "maps" to "https://maps.google.com/",
-        "google maps" to "https://maps.google.com/"
+        "google maps" to "https://maps.google.com/",
+        "gmail" to "https://mail.google.com/",
+        "spotify" to "https://open.spotify.com/",
+        "amazon" to "https://www.amazon.in/",
+        "flipkart" to "https://www.flipkart.com/"
     )
 
     private val isoCountryCallingCodes: Map<String, String> = mapOf(
@@ -96,12 +194,34 @@ class AndroidDeviceActions(
     @Volatile
     private var pendingContactAction: PendingContactAction? = null
 
+    @Volatile
+    private var pendingCallPlacement: PendingCallPlacement? = null
+
+    @Volatile
+    private var pendingSmsSend: PendingSmsSend? = null
+
     fun hasContactsPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
     }
+
+    fun hasCallPhonePermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasSendSmsPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.SEND_SMS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isWhatsAppAutoSendEnabled(): Boolean = WhatsAppAutoSendCoordinator.isServiceEnabled(context)
 
     fun resumePendingContactAction(): DeviceActionResult? {
         val pending = pendingContactAction ?: return null
@@ -116,6 +236,26 @@ class AndroidDeviceActions(
         }
     }
 
+    fun resumePendingCallAction(permissionGranted: Boolean): DeviceActionResult? {
+        val pending = pendingCallPlacement ?: return null
+        pendingCallPlacement = null
+        return if (permissionGranted && hasCallPhonePermission()) {
+            placeCallDirect(pending.phoneNumber, pending.displayName)
+        } else {
+            openDialerFallback(pending.phoneNumber, pending.displayName)
+        }
+    }
+
+    fun resumePendingSmsAction(permissionGranted: Boolean): DeviceActionResult? {
+        val pending = pendingSmsSend ?: return null
+        pendingSmsSend = null
+        return if (permissionGranted && hasSendSmsPermission()) {
+            sendSmsDirectly(pending.phoneNumber, pending.displayRecipient, pending.messageText)
+        } else {
+            openSmsComposerFallback(pending.phoneNumber, pending.displayRecipient, pending.messageText)
+        }
+    }
+
     fun openWhatsApp(): DeviceActionResult {
         logger.log("TOOL_EXEC", "Executing openWhatsApp()")
         val pkg = findInstalledWhatsAppPackage()
@@ -123,7 +263,7 @@ class AndroidDeviceActions(
             val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
             if (launchIntent != null) {
                 return try {
-                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
                     context.startActivity(launchIntent)
                     val msg = "Opened WhatsApp ($pkg)."
                     logger.log("TOOL_EXEC", msg)
@@ -204,7 +344,7 @@ class AndroidDeviceActions(
         if (!hasContactsPermission()) {
             pendingContactAction = PendingContactAction.WhatsAppMessage(recipient, messageText)
             onRequestContactsPermission()
-            val msg = "Contacts permission is needed to find $recipient's number. Tell the user you put a Contacts permission prompt on the screen—once they tap Allow Contacts, you will automatically open $recipient's WhatsApp chat with the message written."
+            val msg = "Contacts permission is needed to find $recipient's number. Tell the user to tap Allow Contacts on screen—then you will automatically message $recipient on WhatsApp."
             logger.log("TOOL_EXEC", "Contacts permission requested for sendWhatsAppMessage($recipient)")
             return DeviceActionResult(
                 success = false,
@@ -228,7 +368,7 @@ class AndroidDeviceActions(
             matches.isEmpty() -> {
                 launchWhatsAppWithTextOnly(
                     messageText = messageText,
-                    reason = "No contact matching '$recipient' was found in phone contacts, so I opened WhatsApp's contact picker with the full message already written. Tell the user to tap '$recipient' in WhatsApp and press Send."
+                    reason = "No contact matching '$recipient' was found in phone contacts, so I opened WhatsApp's contact picker with the full message already written."
                 )
             }
             matches.size == 1 -> {
@@ -242,7 +382,7 @@ class AndroidDeviceActions(
             }
             else -> {
                 val namesText = matches.take(5).joinToString("; ") { "${it.name} (${it.number})" }
-                val msg = "Found ${matches.size} contacts matching '$recipient': $namesText. Do NOT guess. Ask the user which one they want to message on WhatsApp, then call sendWhatsAppMessage with that exact contact name or phone number."
+                val msg = "Found ${matches.size} contacts matching '$recipient': $namesText. Do NOT guess. Ask the user which one they want to message on WhatsApp."
                 DeviceActionResult(
                     success = false,
                     toolName = "sendWhatsAppMessage",
@@ -283,8 +423,7 @@ class AndroidDeviceActions(
         val displayRecipient: String
 
         if (recipient.isEmpty()) {
-            resolvedNumber = ""
-            displayRecipient = "Messages"
+            return openSmsComposerFallback("", "Messages", messageText)
         } else if (isPhoneNumberInput(recipient)) {
             resolvedNumber = recipient.filter { it.isDigit() || it == '+' }
             displayRecipient = resolvedNumber
@@ -292,7 +431,7 @@ class AndroidDeviceActions(
             if (!hasContactsPermission()) {
                 pendingContactAction = PendingContactAction.SmsMessage(recipient, messageText)
                 onRequestContactsPermission()
-                val msg = "Contacts permission is needed to find $recipient's number. Tell the user you asked for Contacts access on screen so you can compose the SMS right away."
+                val msg = "Contacts permission is needed to find $recipient's number. Tell the user to tap Allow Contacts on screen."
                 logger.log("TOOL_EXEC", "Contacts permission requested for sendSmsMessage($recipient)")
                 return DeviceActionResult(
                     success = false,
@@ -344,6 +483,76 @@ class AndroidDeviceActions(
             }
         }
 
+        if (hasSendSmsPermission()) {
+            return sendSmsDirectly(resolvedNumber, displayRecipient, messageText)
+        }
+
+        // Ask for SEND_SMS permission so Arushi can send SMS automatically from now on
+        pendingSmsSend = PendingSmsSend(resolvedNumber, displayRecipient, messageText)
+        onRequestSmsPermission()
+        val msg = "SMS permission requested on screen to send automatically to $displayRecipient. Once allowed, the SMS will send right away."
+        logger.log("TOOL_EXEC", "SEND_SMS permission requested for $displayRecipient")
+        return DeviceActionResult(
+            success = false,
+            toolName = "sendSmsMessage",
+            summary = "Allow SMS to send to $displayRecipient",
+            needsSmsPermission = true,
+            payload = buildJsonObject {
+                put("success", JsonPrimitive(false))
+                put("permissionRequired", JsonPrimitive("SEND_SMS"))
+                put("recipient", JsonPrimitive(displayRecipient))
+                put("message", JsonPrimitive(msg))
+            }
+        )
+    }
+
+    private fun sendSmsDirectly(
+        phoneNumber: String,
+        displayRecipient: String,
+        messageText: String
+    ): DeviceActionResult {
+        return try {
+            val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(SmsManager::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                SmsManager.getDefault()
+            }
+            if (smsManager == null) {
+                return openSmsComposerFallback(phoneNumber, displayRecipient, messageText)
+            }
+            val parts = smsManager.divideMessage(messageText)
+            if (parts.size > 1) {
+                smsManager.sendMultipartTextMessage(phoneNumber, null, parts, null, null)
+            } else {
+                smsManager.sendTextMessage(phoneNumber, null, messageText, null, null)
+            }
+            val msg = "SMS automatically sent to $displayRecipient ($phoneNumber): \"$messageText\"."
+            logger.log("TOOL_EXEC", msg)
+            DeviceActionResult(
+                success = true,
+                toolName = "sendSmsMessage",
+                summary = "SMS sent to $displayRecipient",
+                payload = buildJsonObject {
+                    put("success", JsonPrimitive(true))
+                    put("autoSent", JsonPrimitive(true))
+                    put("recipient", JsonPrimitive(displayRecipient))
+                    put("phoneNumber", JsonPrimitive(phoneNumber))
+                    put("messageText", JsonPrimitive(messageText))
+                    put("message", JsonPrimitive(msg))
+                }
+            )
+        } catch (e: Exception) {
+            logger.log("TOOL_EXEC", "Direct SmsManager send failed, falling back to composer", isError = true, throwable = e)
+            openSmsComposerFallback(phoneNumber, displayRecipient, messageText)
+        }
+    }
+
+    private fun openSmsComposerFallback(
+        resolvedNumber: String,
+        displayRecipient: String,
+        messageText: String
+    ): DeviceActionResult {
         return try {
             val smsUri = Uri.parse("smsto:${Uri.encode(resolvedNumber)}")
             val smsIntent = Intent(Intent.ACTION_SENDTO, smsUri).apply {
@@ -351,12 +560,12 @@ class AndroidDeviceActions(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(smsIntent)
-            val msg = "Opened Messages app for $displayRecipient with the text already written: \"$messageText\". Tell the user to review and tap Send."
+            val msg = "Opened Messages app for $displayRecipient with the text already written: \"$messageText\"."
             logger.log("TOOL_EXEC", msg)
             DeviceActionResult(
                 success = true,
                 toolName = "sendSmsMessage",
-                summary = "$displayRecipient: $messageText",
+                summary = "Drafted SMS: $displayRecipient",
                 payload = buildJsonObject {
                     put("success", JsonPrimitive(true))
                     put("recipient", JsonPrimitive(displayRecipient))
@@ -388,6 +597,14 @@ class AndroidDeviceActions(
     ): DeviceActionResult {
         val pkg = findInstalledWhatsAppPackage()
         val encodedText = Uri.encode(messageText)
+        val autoSendEnabled = isWhatsAppAutoSendEnabled()
+        if (autoSendEnabled) {
+            WhatsAppAutoSendCoordinator.arm(displayRecipient, messageText)
+        } else {
+            WhatsAppAutoSendCoordinator.disarm()
+            onNeedsWhatsAppAutoSendSetup()
+        }
+
         val candidates = buildList {
             if (pkg != null) {
                 add(
@@ -396,7 +613,7 @@ class AndroidDeviceActions(
                         Uri.parse("whatsapp://send?phone=$waDigits&text=$encodedText")
                     ).apply {
                         setPackage(pkg)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     }
                 )
                 add(
@@ -405,7 +622,7 @@ class AndroidDeviceActions(
                         Uri.parse("https://api.whatsapp.com/send?phone=$waDigits&text=$encodedText")
                     ).apply {
                         setPackage(pkg)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     }
                 )
             }
@@ -423,18 +640,24 @@ class AndroidDeviceActions(
             try {
                 if (intent.resolveActivity(context.packageManager) != null) {
                     context.startActivity(intent)
-                    val msg = "Opened $displayRecipient's WhatsApp chat with your message already written: \"$messageText\". Tell the user to tap Send in WhatsApp."
-                    logger.log("TOOL_EXEC", "WhatsApp chat opened for $displayRecipient ($waDigits)")
+                    val msg = if (autoSendEnabled) {
+                        "Opened $displayRecipient's WhatsApp chat and sending \"$messageText\" automatically."
+                    } else {
+                        "Opened $displayRecipient's WhatsApp chat with \"$messageText\" written. To send automatically without tapping Send, enable Arushi Auto-Send on the prompt card."
+                    }
+                    logger.log("TOOL_EXEC", "WhatsApp chat opened for $displayRecipient (autoSend=$autoSendEnabled)")
                     return DeviceActionResult(
                         success = true,
                         toolName = "sendWhatsAppMessage",
-                        summary = "$displayRecipient: $messageText",
+                        summary = if (autoSendEnabled) "Auto-sending to $displayRecipient" else "$displayRecipient: $messageText",
+                        needsWhatsAppAutoSendSetup = !autoSendEnabled,
                         payload = buildJsonObject {
                             put("success", JsonPrimitive(true))
                             put("recipient", JsonPrimitive(displayRecipient))
                             put("phoneNumber", JsonPrimitive(waDigits))
                             put("messageText", JsonPrimitive(messageText))
-                            put("preFilled", JsonPrimitive(true))
+                            put("autoSending", JsonPrimitive(autoSendEnabled))
+                            put("needsAutoSendSetup", JsonPrimitive(!autoSendEnabled))
                             put("message", JsonPrimitive(msg))
                         }
                     )
@@ -444,6 +667,7 @@ class AndroidDeviceActions(
             }
         }
 
+        WhatsAppAutoSendCoordinator.disarm()
         val msg = "WhatsApp is not installed or could not open the chat with $displayRecipient."
         logger.log("TOOL_EXEC", msg, isError = true)
         return DeviceActionResult(
@@ -543,56 +767,51 @@ class AndroidDeviceActions(
     }
 
     fun openApp(appNameRaw: String): DeviceActionResult {
-        val normalized = appNameRaw.trim().lowercase()
-        logger.log("TOOL_EXEC", "Executing openApp(appName=$appNameRaw)")
+        val cleaned = cleanAppQuery(appNameRaw)
+        val normalized = hindiAppAliases[cleaned] ?: cleaned
+        logger.log("TOOL_EXEC", "Executing openApp(raw='$appNameRaw', normalized='$normalized')")
 
         if (normalized == "whatsapp" || normalized == "whats app") {
             return openWhatsApp()
         }
 
-        val candidates = allowedApps[normalized]
-        if (candidates == null) {
-            val supportedList = allowedApps.keys.distinct().joinToString(", ")
-            val msg = "App '$appNameRaw' is not in the safe allowlist. Supported apps: $supportedList."
-            logger.log("TOOL_EXEC", msg, isError = true)
-            return DeviceActionResult(
-                success = false,
+        // System intents for Settings / Camera work reliably across all OEMs
+        if (normalized == "settings" || normalized == "setting") {
+            return launchSystemAction(
+                action = Settings.ACTION_SETTINGS,
                 toolName = "openApp",
-                summary = "Unsupported app: $appNameRaw",
-                payload = buildJsonObject {
-                    put("success", JsonPrimitive(false))
-                    put("message", JsonPrimitive(msg))
-                }
+                displayName = "Settings"
+            )
+        }
+        if (normalized == "camera") {
+            return launchSystemAction(
+                action = MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA,
+                toolName = "openApp",
+                displayName = "Camera"
             )
         }
 
-        for (pkg in candidates) {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
-            if (launchIntent != null) {
-                try {
-                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(launchIntent)
-                    val msg = "Opened $appNameRaw."
-                    logger.log("TOOL_EXEC", msg)
-                    return DeviceActionResult(
-                        success = true,
-                        toolName = "openApp",
-                        summary = "Opened $appNameRaw",
-                        payload = buildJsonObject {
-                            put("success", JsonPrimitive(true))
-                            put("appName", JsonPrimitive(appNameRaw))
-                            put("package", JsonPrimitive(pkg))
-                            put("message", JsonPrimitive(msg))
-                        }
-                    )
-                } catch (e: Exception) {
-                    logger.log("TOOL_EXEC", "Failed launching $pkg", isError = true, throwable = e)
-                }
+        // 1. Check known curated packages first
+        val curatedPackages = allowedApps[normalized]
+            ?: allowedApps.entries.firstOrNull { normalized.contains(it.key) }?.value
+        if (curatedPackages != null) {
+            for (pkg in curatedPackages) {
+                val launched = tryLaunchPackage(pkg, appNameRaw)
+                if (launched != null) return launched
             }
         }
 
-        val fallbackUrl = appWebFallbacks[normalized]
-        if (fallbackUrl != null) {
+        // 2. Dynamic launcher resolution across installed apps on device (no QUERY_ALL_PACKAGES needed)
+        val dynamicMatch = findInstalledLauncherApp(normalized)
+        if (dynamicMatch != null) {
+            val launched = tryLaunchPackage(dynamicMatch.first, dynamicMatch.second)
+            if (launched != null) return launched
+        }
+
+        // 3. Safe web fallback for popular apps if native package isn't installed
+        val fallbackKey = appWebFallbacks.keys.firstOrNull { normalized == it || normalized.contains(it) }
+        if (fallbackKey != null) {
+            val fallbackUrl = appWebFallbacks.getValue(fallbackKey)
             val webResult = openUrl(fallbackUrl)
             if (webResult.success) {
                 return DeviceActionResult(
@@ -619,6 +838,96 @@ class AndroidDeviceActions(
                 put("message", JsonPrimitive(msg))
             }
         )
+    }
+
+    private fun cleanAppQuery(raw: String): String {
+        var s = raw.trim().lowercase()
+        val noise = listOf("open ", "launch ", "start ", " app", " application", " kholo", " open", " खोलो", " ओपन", " ऐप")
+        for (token in noise) {
+            s = s.replace(token, " ")
+        }
+        return s.trim().replace(Regex("\\s+"), " ")
+    }
+
+    private fun tryLaunchPackage(pkg: String, displayName: String): DeviceActionResult? {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return null
+        return try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            context.startActivity(launchIntent)
+            val msg = "Opened $displayName."
+            logger.log("TOOL_EXEC", "$msg ($pkg)")
+            DeviceActionResult(
+                success = true,
+                toolName = "openApp",
+                summary = "Opened $displayName",
+                payload = buildJsonObject {
+                    put("success", JsonPrimitive(true))
+                    put("appName", JsonPrimitive(displayName))
+                    put("package", JsonPrimitive(pkg))
+                    put("message", JsonPrimitive(msg))
+                }
+            )
+        } catch (e: Exception) {
+            logger.log("TOOL_EXEC", "Failed launching $pkg", isError = true, throwable = e)
+            null
+        }
+    }
+
+    private fun findInstalledLauncherApp(query: String): Pair<String, String>? {
+        if (query.isBlank()) return null
+        val pm = context.packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = runCatching { pm.queryIntentActivities(launcherIntent, 0) }.getOrNull().orEmpty()
+        var bestMatch: Pair<String, String>? = null
+        var bestScore = Int.MAX_VALUE
+        for (info in resolved) {
+            val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
+            val labelLower = label.lowercase()
+            val pkg = info.activityInfo?.packageName ?: continue
+            when {
+                labelLower == query -> return pkg to label
+                labelLower.startsWith(query) && labelLower.length < bestScore -> {
+                    bestScore = labelLower.length
+                    bestMatch = pkg to label
+                }
+                labelLower.contains(query) && (labelLower.length + 20) < bestScore -> {
+                    bestScore = labelLower.length + 20
+                    bestMatch = pkg to label
+                }
+            }
+        }
+        return bestMatch
+    }
+
+    private fun launchSystemAction(
+        action: String,
+        toolName: String,
+        displayName: String
+    ): DeviceActionResult {
+        return try {
+            val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(intent)
+            DeviceActionResult(
+                success = true,
+                toolName = toolName,
+                summary = "Opened $displayName",
+                payload = buildJsonObject {
+                    put("success", JsonPrimitive(true))
+                    put("appName", JsonPrimitive(displayName))
+                    put("message", JsonPrimitive("Opened $displayName."))
+                }
+            )
+        } catch (e: Exception) {
+            DeviceActionResult(
+                success = false,
+                toolName = toolName,
+                summary = "$displayName unavailable",
+                payload = buildJsonObject {
+                    put("success", JsonPrimitive(false))
+                    put("message", JsonPrimitive("Could not open $displayName: ${e.localizedMessage ?: "error"}"))
+                }
+            )
+        }
     }
 
     fun openUrl(urlRaw: String): DeviceActionResult {
@@ -722,38 +1031,7 @@ class AndroidDeviceActions(
                 }
             )
         }
-
-        return try {
-            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleaned")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(dialIntent)
-            val msg = "Opened the phone dialer with number $cleaned ready to call."
-            logger.log("TOOL_EXEC", msg)
-            DeviceActionResult(
-                success = true,
-                toolName = "makeCall",
-                summary = "Dialer opened: $cleaned",
-                payload = buildJsonObject {
-                    put("success", JsonPrimitive(true))
-                    put("phoneNumber", JsonPrimitive(cleaned))
-                    put("dialerOpened", JsonPrimitive(true))
-                    put("message", JsonPrimitive(msg))
-                }
-            )
-        } catch (e: Exception) {
-            val msg = "Could not open phone dialer on this device: ${e.localizedMessage ?: "unsupported"}"
-            logger.log("TOOL_EXEC", msg, isError = true, throwable = e)
-            DeviceActionResult(
-                success = false,
-                toolName = "makeCall",
-                summary = "Dialer unavailable",
-                payload = buildJsonObject {
-                    put("success", JsonPrimitive(false))
-                    put("message", JsonPrimitive(msg))
-                }
-            )
-        }
+        return initiateAutomaticOrPromptedCall(cleaned, displayName = null)
     }
 
     fun callContact(contactNameRaw: String): DeviceActionResult {
@@ -772,10 +1050,14 @@ class AndroidDeviceActions(
             )
         }
 
+        if (isPhoneNumberInput(queryName)) {
+            return makeCall(queryName)
+        }
+
         if (!hasContactsPermission()) {
             pendingContactAction = PendingContactAction.CallContact(queryName)
             onRequestContactsPermission()
-            val msg = "Contacts permission is not granted yet. Tell the user you asked for Contacts access on screen so you can look up $queryName."
+            val msg = "Contacts permission is not granted yet. Tell the user to tap Allow Contacts on screen so you can call $queryName automatically."
             logger.log("TOOL_EXEC", "Contacts permission requested for callContact($queryName)")
             return DeviceActionResult(
                 success = false,
@@ -809,19 +1091,7 @@ class AndroidDeviceActions(
             }
             matches.size == 1 -> {
                 val match = matches.first()
-                val dialResult = makeCall(match.number)
-                DeviceActionResult(
-                    success = dialResult.success,
-                    toolName = "callContact",
-                    summary = if (dialResult.success) "Dialing ${match.name}" else dialResult.summary,
-                    payload = buildJsonObject {
-                        put("success", JsonPrimitive(dialResult.success))
-                        put("matchCount", JsonPrimitive(1))
-                        put("contactName", JsonPrimitive(match.name))
-                        put("phoneNumber", JsonPrimitive(match.number))
-                        put("message", JsonPrimitive("Found ${match.name} (${match.number}) and opened the dialer."))
-                    }
-                )
+                initiateAutomaticOrPromptedCall(match.number, displayName = match.name, toolName = "callContact")
             }
             else -> {
                 val namesText = matches.take(5).joinToString("; ") { "${it.name} (${it.number})" }
@@ -839,6 +1109,106 @@ class AndroidDeviceActions(
                     }
                 )
             }
+        }
+    }
+
+    private fun initiateAutomaticOrPromptedCall(
+        cleanedNumber: String,
+        displayName: String?,
+        toolName: String = if (displayName != null) "callContact" else "makeCall"
+    ): DeviceActionResult {
+        if (hasCallPhonePermission()) {
+            return placeCallDirect(cleanedNumber, displayName, toolName)
+        }
+        pendingCallPlacement = PendingCallPlacement(cleanedNumber, displayName)
+        onRequestCallPermission()
+        val target = displayName ?: cleanedNumber
+        val msg = "Phone call permission requested on screen to call $target automatically. Once allowed, the call will start immediately."
+        logger.log("TOOL_EXEC", "CALL_PHONE permission requested for $target")
+        return DeviceActionResult(
+            success = false,
+            toolName = toolName,
+            summary = "Allow Call permission for $target",
+            needsCallPermission = true,
+            payload = buildJsonObject {
+                put("success", JsonPrimitive(false))
+                put("permissionRequired", JsonPrimitive("CALL_PHONE"))
+                put("contactName", JsonPrimitive(displayName.orEmpty()))
+                put("phoneNumber", JsonPrimitive(cleanedNumber))
+                put("message", JsonPrimitive(msg))
+            }
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun placeCallDirect(
+        cleanedNumber: String,
+        displayName: String?,
+        toolName: String = if (displayName != null) "callContact" else "makeCall"
+    ): DeviceActionResult {
+        return try {
+            val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$cleanedNumber")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(callIntent)
+            val target = displayName ?: cleanedNumber
+            val msg = "Automatically started phone call to $target ($cleanedNumber)."
+            logger.log("TOOL_EXEC", msg)
+            DeviceActionResult(
+                success = true,
+                toolName = toolName,
+                summary = "Calling $target",
+                payload = buildJsonObject {
+                    put("success", JsonPrimitive(true))
+                    put("autoCallStarted", JsonPrimitive(true))
+                    put("contactName", JsonPrimitive(displayName.orEmpty()))
+                    put("phoneNumber", JsonPrimitive(cleanedNumber))
+                    put("message", JsonPrimitive(msg))
+                }
+            )
+        } catch (e: Exception) {
+            logger.log("TOOL_EXEC", "ACTION_CALL failed, falling back to dialer", isError = true, throwable = e)
+            openDialerFallback(cleanedNumber, displayName, toolName)
+        }
+    }
+
+    private fun openDialerFallback(
+        cleanedNumber: String,
+        displayName: String?,
+        toolName: String = if (displayName != null) "callContact" else "makeCall"
+    ): DeviceActionResult {
+        return try {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanedNumber")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(dialIntent)
+            val target = displayName ?: cleanedNumber
+            val msg = "Opened the phone dialer for $target ($cleanedNumber)."
+            logger.log("TOOL_EXEC", msg)
+            DeviceActionResult(
+                success = true,
+                toolName = toolName,
+                summary = "Dialer opened: $target",
+                payload = buildJsonObject {
+                    put("success", JsonPrimitive(true))
+                    put("dialerOpened", JsonPrimitive(true))
+                    put("contactName", JsonPrimitive(displayName.orEmpty()))
+                    put("phoneNumber", JsonPrimitive(cleanedNumber))
+                    put("message", JsonPrimitive(msg))
+                }
+            )
+        } catch (e: Exception) {
+            val msg = "Could not open phone dialer on this device: ${e.localizedMessage ?: "unsupported"}"
+            logger.log("TOOL_EXEC", msg, isError = true, throwable = e)
+            DeviceActionResult(
+                success = false,
+                toolName = toolName,
+                summary = "Dialer unavailable",
+                payload = buildJsonObject {
+                    put("success", JsonPrimitive(false))
+                    put("message", JsonPrimitive(msg))
+                }
+            )
         }
     }
 
@@ -980,4 +1350,3 @@ class AndroidDeviceActions(
         return byNormalizedDigits.values.toList()
     }
 }
-

@@ -14,8 +14,8 @@ import kotlin.math.sqrt
 
 @Serializable
 enum class VoiceLockStrictness(val threshold: Float, val label: String) {
-    BALANCED(0.56f, "Balanced"),
-    STRICT(0.66f, "Strict")
+    BALANCED(0.52f, "Balanced"),
+    STRICT(0.64f, "Strict")
 }
 
 @Serializable
@@ -25,6 +25,7 @@ data class VoiceProfile(
     val meanLogPitch: Float,
     val pitchStd: Float,
     val enrolledFrames: Int,
+    val calibratedThreshold: Float? = null,
     val strictness: VoiceLockStrictness = VoiceLockStrictness.BALANCED,
     val enabled: Boolean = true,
     val requireStartConfirmation: Boolean = true,
@@ -75,8 +76,9 @@ data class MatchResult(
 
 /**
  * Pure-Kotlin on-device DSP speaker verification & crowd noise rejection engine.
- * Extracts voiced speech frames using harmonicity + adaptive noise floor, computes
- * 13 MFCCs (C1..C13, volume-invariant) + fundamental pitch F0, and gates audio in real time.
+ * Uses channel-invariant L2-normalized formant MFCCs (C2..C13 emphasized, C1 attenuated),
+ * exact Pearson autocorrelation pitch F0, and self-calibrated thresholds so the owner's
+ * voice passes reliably while other speakers & crowd chatter are suppressed.
  */
 object VoiceprintEngine {
     const val SAMPLE_RATE = 16_000
@@ -131,7 +133,6 @@ object VoiceprintEngine {
     }
 
     private fun buildDctMatrix(): Array<FloatArray> {
-        // Indices 1..NUM_MFCC (skip C0 loudness term so distance from mic doesn't break voice match)
         return Array(NUM_MFCC) { idx ->
             val c = idx + 1
             FloatArray(NUM_MEL_FILTERS) { m ->
@@ -142,7 +143,7 @@ object VoiceprintEngine {
 
     fun extractVoicedFrames(
         pcmBytes: ByteArray,
-        minEnergyThreshold: Float = 0.011f
+        minEnergyThreshold: Float = 0.006f
     ): List<FrameFeatures> {
         val sampleCount = pcmBytes.size / 2
         if (sampleCount < FRAME_SIZE) return emptyList()
@@ -153,7 +154,15 @@ object VoiceprintEngine {
             ((hi shl 8) or lo).toShort().toFloat() / 32768f
         }
 
-        // Simple DC-offset removal + mild pre-emphasis
+        // Remove DC offset to keep autocorrelation and spectrum clean
+        var mean = 0.0
+        for (s in samples) mean += s
+        val dc = (mean / sampleCount).toFloat()
+        for (i in 0 until sampleCount) {
+            samples[i] -= dc
+        }
+
+        // Pre-emphasis for crisp vocal-tract formants
         val emphasized = FloatArray(sampleCount)
         emphasized[0] = samples[0]
         for (i in 1 until sampleCount) {
@@ -167,11 +176,12 @@ object VoiceprintEngine {
             if (rms >= minEnergyThreshold) {
                 val zcr = computeZcr(samples, offset, FRAME_SIZE)
                 val (f0Hz, harmonicity) = estimatePitchAndHarmonicity(samples, offset, FRAME_SIZE)
-                // Keep genuinely voiced speech frames (periodic vocal cords, non-hiss)
-                if (harmonicity >= 0.34f && zcr < 0.36f && f0Hz in 65f..380f) {
-                    val mfcc = computeMfcc(emphasized, offset)
+                // Periodic speech frames (tolerate normal NS/AEC consonant smoothing)
+                if (harmonicity >= 0.25f && zcr < 0.44f && f0Hz in 60f..400f) {
+                    val rawMfcc = computeMfcc(emphasized, offset)
+                    val shapeVector = normalizeFormantShape(rawMfcc)
                     frames += FrameFeatures(
-                        mfcc = mfcc,
+                        mfcc = shapeVector,
                         logPitch = ln(f0Hz),
                         rms = rms,
                         harmonicity = harmonicity
@@ -181,6 +191,23 @@ object VoiceprintEngine {
             offset += FRAME_HOP
         }
         return frames
+    }
+
+    private fun normalizeFormantShape(rawMfcc: FloatArray): FloatArray {
+        // Attenuate C1 (channel/mic-distance tilt) and L2-normalize C1..C13 vocal-tract shape
+        val out = FloatArray(NUM_MFCC)
+        var sumSq = 0f
+        for (c in 0 until NUM_MFCC) {
+            val weight = if (c == 0) 0.35f else 1.0f
+            val v = rawMfcc[c] * weight
+            out[c] = v
+            sumSq += v * v
+        }
+        val norm = sqrt(sumSq).coerceAtLeast(1e-5f)
+        for (c in 0 until NUM_MFCC) {
+            out[c] /= norm
+        }
+        return out
     }
 
     private fun computeRms(samples: FloatArray, offset: Int, len: Int): Float {
@@ -208,32 +235,28 @@ object VoiceprintEngine {
         offset: Int,
         len: Int
     ): Pair<Float, Float> {
-        // Autocorrelation lags 42 (380Hz) to 240 (66Hz)
-        var energy0 = 0.0
-        for (i in 0 until len) {
-            val s = samples[offset + i]
-            energy0 += s * s
-        }
-        if (energy0 <= 1e-8) return 0f to 0f
-
         var bestLag = 0
         var bestNormCorr = 0f
-        val maxLag = min(240, len - 24)
-        for (lag in 42..maxLag) {
+        val maxLag = min(266, len - 32) // 60Hz .. 400Hz (lags 40..266)
+        for (lag in 40..maxLag) {
             var cross = 0.0
-            var energyLag = 0.0
+            var energyHead = 0.0
+            var energyTail = 0.0
             val overlap = len - lag
             for (i in 0 until overlap) {
                 val a = samples[offset + i]
                 val b = samples[offset + i + lag]
                 cross += a * b
-                energyLag += b * b
+                energyHead += a * a
+                energyTail += b * b
             }
-            val denom = sqrt(energy0 * (overlap.toDouble() / len) * energyLag + 1e-10)
-            val normCorr = (cross / denom).toFloat()
-            if (normCorr > bestNormCorr) {
-                bestNormCorr = normCorr
-                bestLag = lag
+            val denom = sqrt(energyHead * energyTail)
+            if (denom > 1e-8) {
+                val normCorr = (cross / denom).toFloat()
+                if (normCorr > bestNormCorr) {
+                    bestNormCorr = normCorr
+                    bestLag = lag
+                }
             }
         }
 
@@ -329,9 +352,42 @@ object VoiceprintEngine {
         frames: List<FrameFeatures>,
         strictness: VoiceLockStrictness = VoiceLockStrictness.BALANCED
     ): VoiceProfile? {
-        if (frames.size < 25) return null
-        val n = frames.size.toFloat()
+        if (frames.size < 30) return null
 
+        val baseProfile = buildRawProfile(frames, strictness, calibratedThreshold = null)
+
+        // Leave-one-third-out self-calibration so the owner's real device mic always passes comfortably
+        val calibrated = if (frames.size >= 60) {
+            val third = frames.size / 3
+            val splits = listOf(
+                frames.subList(0, third),
+                frames.subList(third, third * 2),
+                frames.subList(third * 2, frames.size)
+            )
+            val selfScores = splits.mapIndexedNotNull { idx, heldOut ->
+                val train = splits.filterIndexed { i, _ -> i != idx }.flatten()
+                val subProfile = buildRawProfile(train, strictness, null)
+                if (heldOut.size >= 8) scoreFramesAgainstProfile(heldOut, subProfile).score else null
+            }
+            val minSelf = selfScores.minOrNull()
+            if (minSelf != null) {
+                (minSelf - 0.13f).coerceIn(0.45f, 0.64f)
+            } else {
+                strictness.threshold
+            }
+        } else {
+            strictness.threshold
+        }
+
+        return baseProfile.copy(calibratedThreshold = calibrated)
+    }
+
+    private fun buildRawProfile(
+        frames: List<FrameFeatures>,
+        strictness: VoiceLockStrictness,
+        calibratedThreshold: Float?
+    ): VoiceProfile {
+        val n = frames.size.toFloat()
         val meanMfcc = FloatArray(NUM_MFCC)
         var meanLogPitch = 0f
         for (f in frames) {
@@ -356,10 +412,11 @@ object VoiceprintEngine {
             varPitch += dp * dp
         }
 
+        // Normalized-shape coordinates sit around -0.7..0.7, so floor std at 0.08f
         val stdMfcc = List(NUM_MFCC) { c ->
-            sqrt(varMfcc[c] / n).coerceAtLeast(0.85f)
+            sqrt(varMfcc[c] / n).coerceAtLeast(0.08f)
         }
-        val pitchStd = sqrt(varPitch / n).coerceAtLeast(0.14f)
+        val pitchStd = sqrt(varPitch / n).coerceAtLeast(0.18f)
 
         return VoiceProfile(
             mfccMean = meanMfcc.toList(),
@@ -367,11 +424,20 @@ object VoiceprintEngine {
             meanLogPitch = meanLogPitch,
             pitchStd = pitchStd,
             enrolledFrames = frames.size,
+            calibratedThreshold = calibratedThreshold,
             strictness = strictness,
             enabled = true,
             requireStartConfirmation = true,
             createdAt = System.currentTimeMillis()
         )
+    }
+
+    fun effectiveThreshold(profile: VoiceProfile): Float {
+        val base = profile.calibratedThreshold ?: VoiceLockStrictness.BALANCED.threshold
+        return when (profile.strictness) {
+            VoiceLockStrictness.BALANCED -> base.coerceIn(0.44f, 0.64f)
+            VoiceLockStrictness.STRICT -> (base + 0.09f).coerceIn(0.55f, 0.75f)
+        }
     }
 
     fun scoreFramesAgainstProfile(
@@ -382,7 +448,6 @@ object VoiceprintEngine {
             return MatchResult(false, 0f, 0f, 0f, 0f)
         }
 
-        // Average MFCC across the voiced speech window to cancel single-vowel variation
         val avgMfcc = FloatArray(NUM_MFCC)
         var avgLogPitch = 0f
         for (f in frames) {
@@ -405,12 +470,13 @@ object VoiceprintEngine {
         for (c in 0 until NUM_MFCC) {
             val a = avgMfcc[c]
             val b = profile.mfccMean[c]
-            val s = profile.mfccStd[c].coerceAtLeast(0.85f)
+            val s = profile.mfccStd[c].coerceAtLeast(0.08f)
             dot += a * b
             normA += a * a
             normB += b * b
             val z = (a - b) / s
-            zDistSqSum += z * z
+            // Clamp per-dimension squared z-score so one vowel/consonant outlier can't collapse score
+            zDistSqSum += min(4.5f, z * z)
         }
 
         val rawCosine = if (normA > 1e-6f && normB > 1e-6f) {
@@ -418,18 +484,18 @@ object VoiceprintEngine {
         } else {
             0f
         }
-        val cosineNorm = ((rawCosine + 1f) * 0.5f).coerceIn(0f, 1f)
+        // Sharpen cosine mapping in speaker range 0.35..1.0 so strangers separate clearly from owner
+        val cosineNorm = ((rawCosine - 0.35f) / 0.65f).coerceIn(0f, 1f)
 
         val avgZDistSq = zDistSqSum / NUM_MFCC.toFloat()
-        val zSim = exp(-0.24 * avgZDistSq.toDouble()).toFloat().coerceIn(0f, 1f)
+        val zSim = exp(-0.30 * avgZDistSq.toDouble()).toFloat().coerceIn(0f, 1f)
 
         val pitchDiff = abs(avgLogPitch - profile.meanLogPitch)
-        val pitchZ = pitchDiff / profile.pitchStd.coerceAtLeast(0.18f)
-        val pitchAgreement = exp(-0.18 * (pitchZ * pitchZ).toDouble()).toFloat().coerceIn(0f, 1f)
+        val pitchZ = pitchDiff / profile.pitchStd.coerceAtLeast(0.20f)
+        val pitchAgreement = exp(-0.22 * (pitchZ * pitchZ).toDouble()).toFloat().coerceIn(0f, 1f)
 
-        // Weighted speaker score emphasizing vocal tract formants (MFCC) + pitch contour
-        val combined = (0.42f * cosineNorm + 0.38f * zSim + 0.20f * pitchAgreement).coerceIn(0f, 1f)
-        val matched = combined >= profile.strictness.threshold
+        val combined = (0.48f * cosineNorm + 0.28f * zSim + 0.24f * pitchAgreement).coerceIn(0f, 1f)
+        val matched = combined >= effectiveThreshold(profile)
 
         return MatchResult(
             matched = matched,
@@ -448,14 +514,15 @@ object VoiceprintEngine {
 class RealtimeVoiceGate(
     private val profile: VoiceProfile
 ) {
-    private val preRollQueue = ArrayDeque<ByteArray>(5)
-    private val recentVoicedWindow = ArrayDeque<FrameFeatures>(48)
+    private val preRollQueue = ArrayDeque<ByteArray>(7)
+    private val recentVoicedWindow = ArrayDeque<FrameFeatures>(40)
 
-    private var adaptiveNoiseFloor = 0.007f
+    private var adaptiveNoiseFloor = 0.005f
     private var confirmedInSession = !profile.requireStartConfirmation
     private var gateOpen = false
     private var ownerSilenceHangoverMs = 0L
-    private var silenceFlushPending = false
+    private var unvoicedGapMs = 0L
+    private var consecutiveNonOwnerChunks = 0
     private var lastScore = 0f
     private var blockedBursts = 0
     private var blockedHoldMs = 0L
@@ -479,15 +546,15 @@ class RealtimeVoiceGate(
         arushiCurrentlySpeaking: Boolean
     ): Pair<VoiceGateDecision, VoiceGateSnapshot> {
         val chunkRms = computeChunkRms(pcmBytes)
-        val speechThreshold = max(0.008f, adaptiveNoiseFloor * 2.2f)
+        val speechThreshold = max(0.006f, adaptiveNoiseFloor * 2.1f)
 
-        // Update noise floor slowly only on quiet / non-burst frames
+        // Slowly adapt room noise floor on quiet frames
         if (chunkRms < speechThreshold * 0.9f && !arushiCurrentlySpeaking) {
-            adaptiveNoiseFloor = (0.94f * adaptiveNoiseFloor + 0.06f * chunkRms).coerceIn(0.003f, 0.028f)
+            adaptiveNoiseFloor = (0.94f * adaptiveNoiseFloor + 0.06f * chunkRms).coerceIn(0.002f, 0.025f)
         }
 
-        // Maintain small 400ms pre-roll so the first syllable is never clipped when owner starts talking
-        if (preRollQueue.size >= 4) {
+        // Keep 600ms rolling pre-roll so the start of any command ("Arushi", "YouTube...") is never clipped
+        if (preRollQueue.size >= 6) {
             preRollQueue.removeFirst()
         }
         preRollQueue.addLast(pcmBytes)
@@ -498,57 +565,53 @@ class RealtimeVoiceGate(
         )
 
         if (voicedFrames.isEmpty()) {
-            // No periodic speech in this 100ms chunk (silence or pure non-speech room noise)
             inBlockedBurst = false
+            consecutiveNonOwnerChunks = 0
+            unvoicedGapMs += 100L
             if (blockedHoldMs > 0L) {
                 blockedHoldMs = (blockedHoldMs - 100L).coerceAtLeast(0L)
             }
 
+            // Clear stale acoustic buffer on real pause so old noise never contaminates next utterance
+            if (!gateOpen && unvoicedGapMs >= 200L) {
+                recentVoicedWindow.clear()
+            }
+
             if (gateOpen) {
                 ownerSilenceHangoverMs += 100L
-                if (ownerSilenceHangoverMs <= 750L) {
-                    // Brief natural pause mid-sentence: forward normal audio so words aren't chopped
+                if (ownerSilenceHangoverMs <= 700L) {
                     return VoiceGateDecision.ForwardAudio(listOf(pcmBytes), false) to currentSnapshot(
                         VoiceGateMode.OWNER_CONFIRMED
                     )
                 } else {
-                    // Owner finished speaking -> close gate & flush clean digital silence so Gemini replies immediately!
+                    // Flush 800ms clean digital silence so Gemini Live VAD triggers immediate reply with zero lag
                     gateOpen = false
                     ownerSilenceHangoverMs = 0L
                     recentVoicedWindow.clear()
-                    val silenceChunks = List(4) { ByteArray(pcmBytes.size) } // 400ms clean digital zeros
+                    val silenceChunks = List(8) { ByteArray(pcmBytes.size) }
                     return VoiceGateDecision.FlushTurnSilence(silenceChunks) to currentSnapshot(
                         if (confirmedInSession) VoiceGateMode.OWNER_CONFIRMED else VoiceGateMode.AWAITING_CONFIRMATION
                     )
                 }
             }
 
-            if (silenceFlushPending) {
-                silenceFlushPending = false
-                val silenceChunks = List(4) { ByteArray(pcmBytes.size) }
-                return VoiceGateDecision.FlushTurnSilence(silenceChunks) to currentSnapshot(
-                    idleMode()
-                )
-            }
-
             return VoiceGateDecision.DropChunk to currentSnapshot(idleMode())
         }
 
-        // Voiced speech detected! Append to rolling verification window (max ~36 frames ~450ms)
+        unvoicedGapMs = 0L
         for (f in voicedFrames) {
-            if (recentVoicedWindow.size >= 36) {
+            if (recentVoicedWindow.size >= 32) {
                 recentVoicedWindow.removeFirst()
             }
             recentVoicedWindow.addLast(f)
         }
 
-        // Need at least ~12 voiced frames (~150ms of vowels) before trusting speaker match
-        if (recentVoicedWindow.size < 10) {
+        // Decision after ~6 voiced frames (~75ms) so response is snappy without clipping onset
+        if (recentVoicedWindow.size < 6) {
             return if (gateOpen) {
                 ownerSilenceHangoverMs = 0L
                 VoiceGateDecision.ForwardAudio(listOf(pcmBytes), false) to currentSnapshot(VoiceGateMode.OWNER_CONFIRMED)
             } else {
-                // Still buffering first ~150ms of onset inside preRollQueue — wait briefly before forwarding or dropping
                 VoiceGateDecision.DropChunk to currentSnapshot(idleMode())
             }
         }
@@ -556,11 +619,11 @@ class RealtimeVoiceGate(
         val match = VoiceprintEngine.scoreFramesAgainstProfile(recentVoicedWindow.toList(), profile)
         lastScore = match.score
 
-        // Prevent minor false dropouts mid-sentence once owner is already actively speaking (hysteresis)
+        val baseThreshold = VoiceprintEngine.effectiveThreshold(profile)
         val effectiveThreshold = if (gateOpen) {
-            (profile.strictness.threshold - 0.06f).coerceAtLeast(0.45f)
+            (baseThreshold - 0.08f).coerceAtLeast(0.38f)
         } else {
-            profile.strictness.threshold
+            baseThreshold
         }
         val isOwner = match.score >= effectiveThreshold
 
@@ -570,10 +633,10 @@ class RealtimeVoiceGate(
             inBlockedBurst = false
             blockedHoldMs = 0L
             ownerSilenceHangoverMs = 0L
+            consecutiveNonOwnerChunks = 0
 
             if (!gateOpen) {
                 gateOpen = true
-                // Flush buffered onset pre-roll so Gemini receives the entire start of the command!
                 val toSend = preRollQueue.toList()
                 preRollQueue.clear()
                 VoiceGateDecision.ForwardAudio(
@@ -587,19 +650,26 @@ class RealtimeVoiceGate(
                 ) to currentSnapshot(VoiceGateMode.OWNER_CONFIRMED)
             }
         } else {
-            // Other person speaking (crowd chatter / side conversation / someone else giving command)!
+            consecutiveNonOwnerChunks++
+            if (gateOpen && consecutiveNonOwnerChunks < 3) {
+                // Tolerate brief consonant/noise glitch while owner is actively speaking
+                return VoiceGateDecision.ForwardAudio(listOf(pcmBytes), false) to currentSnapshot(
+                    VoiceGateMode.OWNER_CONFIRMED
+                )
+            }
+
             if (!inBlockedBurst) {
                 inBlockedBurst = true
                 blockedBursts++
             }
-            blockedHoldMs = 1500L
+            blockedHoldMs = 1400L
 
             if (gateOpen) {
-                // Another person just spoke right after owner paused -> close owner gate & send clean silence!
                 gateOpen = false
                 ownerSilenceHangoverMs = 0L
+                consecutiveNonOwnerChunks = 0
                 recentVoicedWindow.clear()
-                val silenceChunks = List(4) { ByteArray(pcmBytes.size) }
+                val silenceChunks = List(8) { ByteArray(pcmBytes.size) }
                 VoiceGateDecision.FlushTurnSilence(silenceChunks) to currentSnapshot(
                     VoiceGateMode.BLOCKED_OTHER_SPEAKER
                 )

@@ -151,6 +151,12 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val micPermissionPermanentlyDenied by viewModel.micPermissionPermanentlyDenied.collectAsStateWithLifecycle()
     val hasContactsPermission by viewModel.hasContactsPermission.collectAsStateWithLifecycle()
     val needsContactsPrompt by viewModel.needsContactsPrompt.collectAsStateWithLifecycle()
+    val hasCallPermission by viewModel.hasCallPermission.collectAsStateWithLifecycle()
+    val needsCallPrompt by viewModel.needsCallPrompt.collectAsStateWithLifecycle()
+    val hasSmsPermission by viewModel.hasSmsPermission.collectAsStateWithLifecycle()
+    val needsSmsPrompt by viewModel.needsSmsPrompt.collectAsStateWithLifecycle()
+    val isWhatsAppAutoSendEnabled by viewModel.isWhatsAppAutoSendEnabled.collectAsStateWithLifecycle()
+    val needsWhatsAppAutoSendPrompt by viewModel.needsWhatsAppAutoSendPrompt.collectAsStateWithLifecycle()
     val isBackgroundRestricted by viewModel.isBackgroundRestricted.collectAsStateWithLifecycle()
     val logs by viewModel.pipelineLogs.collectAsStateWithLifecycle()
     val savedApiKey by viewModel.savedApiKey.collectAsStateWithLifecycle()
@@ -235,6 +241,18 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         viewModel.onContactsPermissionResult(granted)
     }
 
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.onCallPermissionResult(granted)
+    }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.onSmsPermissionResult(granted)
+    }
+
     // Zero-permission Android Photo Picker for screenshots, photos & images
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -258,6 +276,13 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.fromParts("package", context.packageName, null)
         ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    val openAccessibilitySettings: () -> Unit = {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
@@ -400,6 +425,12 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             micPermissionPermanentlyDenied = micPermissionPermanentlyDenied,
                             hasContactsPermission = hasContactsPermission,
                             needsContactsPrompt = needsContactsPrompt,
+                            hasCallPermission = hasCallPermission,
+                            needsCallPrompt = needsCallPrompt,
+                            hasSmsPermission = hasSmsPermission,
+                            needsSmsPrompt = needsSmsPrompt,
+                            isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
+                            needsWhatsAppAutoSendPrompt = needsWhatsAppAutoSendPrompt,
                             isBackgroundRestricted = isBackgroundRestricted,
                             showVoiceSetupBanner = showVoiceSetupBanner,
                             errorMessage = errorMessage,
@@ -410,7 +441,13 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             onRequestMic = requestMicPermissionOrSettings,
                             onOpenAppSettings = openAppSettings,
                             onRequestContacts = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
-                            onDismissContacts = { viewModel.dismissContactsPrompt() }
+                            onDismissContacts = { viewModel.dismissContactsPrompt() },
+                            onRequestCall = { callPermissionLauncher.launch(Manifest.permission.CALL_PHONE) },
+                            onDismissCall = { viewModel.dismissCallPrompt() },
+                            onRequestSms = { smsPermissionLauncher.launch(Manifest.permission.SEND_SMS) },
+                            onDismissSms = { viewModel.dismissSmsPrompt() },
+                            onOpenAccessibility = openAccessibilitySettings,
+                            onDismissWhatsAppAutoSend = { viewModel.dismissWhatsAppAutoSendPrompt() }
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         QuickPromptsCarousel(
@@ -511,6 +548,12 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             micPermissionPermanentlyDenied = micPermissionPermanentlyDenied,
                             hasContactsPermission = hasContactsPermission,
                             needsContactsPrompt = needsContactsPrompt,
+                            hasCallPermission = hasCallPermission,
+                            needsCallPrompt = needsCallPrompt,
+                            hasSmsPermission = hasSmsPermission,
+                            needsSmsPrompt = needsSmsPrompt,
+                            isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
+                            needsWhatsAppAutoSendPrompt = needsWhatsAppAutoSendPrompt,
                             isBackgroundRestricted = isBackgroundRestricted,
                             showVoiceSetupBanner = showVoiceSetupBanner,
                             errorMessage = errorMessage,
@@ -521,7 +564,13 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             onRequestMic = requestMicPermissionOrSettings,
                             onOpenAppSettings = openAppSettings,
                             onRequestContacts = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
-                            onDismissContacts = { viewModel.dismissContactsPrompt() }
+                            onDismissContacts = { viewModel.dismissContactsPrompt() },
+                            onRequestCall = { callPermissionLauncher.launch(Manifest.permission.CALL_PHONE) },
+                            onDismissCall = { viewModel.dismissCallPrompt() },
+                            onRequestSms = { smsPermissionLauncher.launch(Manifest.permission.SEND_SMS) },
+                            onDismissSms = { viewModel.dismissSmsPrompt() },
+                            onOpenAccessibility = openAccessibilitySettings,
+                            onDismissWhatsAppAutoSend = { viewModel.dismissWhatsAppAutoSendPrompt() }
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -1324,6 +1373,12 @@ private fun StudioAlertStrip(
     micPermissionPermanentlyDenied: Boolean,
     hasContactsPermission: Boolean,
     needsContactsPrompt: Boolean,
+    hasCallPermission: Boolean,
+    needsCallPrompt: Boolean,
+    hasSmsPermission: Boolean,
+    needsSmsPrompt: Boolean,
+    isWhatsAppAutoSendEnabled: Boolean,
+    needsWhatsAppAutoSendPrompt: Boolean,
     isBackgroundRestricted: Boolean,
     showVoiceSetupBanner: Boolean,
     errorMessage: String?,
@@ -1334,7 +1389,13 @@ private fun StudioAlertStrip(
     onRequestMic: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onRequestContacts: () -> Unit,
-    onDismissContacts: () -> Unit
+    onDismissContacts: () -> Unit,
+    onRequestCall: () -> Unit,
+    onDismissCall: () -> Unit,
+    onRequestSms: () -> Unit,
+    onDismissSms: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+    onDismissWhatsAppAutoSend: () -> Unit
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1471,6 +1532,115 @@ private fun StudioAlertStrip(
                         modifier = Modifier.testTag("grant_contacts_button")
                     ) {
                         Text(stringResource(R.string.grant_contacts_permission))
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = needsCallPrompt && !hasCallPermission, enter = fadeIn(), exit = fadeOut()) {
+            Surface(
+                color = ObsidianCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, AmberConnecting.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(imageVector = Icons.Rounded.Call, contentDescription = null, tint = AmberConnecting)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.call_permission_rationale),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismissCall) {
+                        Text("Dialer", color = TextMuted)
+                    }
+                    Button(
+                        onClick = onRequestCall,
+                        colors = ButtonDefaults.buttonColors(containerColor = AmberConnecting, contentColor = ObsidianDeep),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("grant_call_button")
+                    ) {
+                        Text(stringResource(R.string.grant_call_permission))
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = needsSmsPrompt && !hasSmsPermission, enter = fadeIn(), exit = fadeOut()) {
+            Surface(
+                color = ObsidianCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, AmberConnecting.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(imageVector = Icons.Rounded.ChatBubbleOutline, contentDescription = null, tint = AmberConnecting)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.sms_permission_rationale),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismissSms) {
+                        Text("Open App", color = TextMuted)
+                    }
+                    Button(
+                        onClick = onRequestSms,
+                        colors = ButtonDefaults.buttonColors(containerColor = AmberConnecting, contentColor = ObsidianDeep),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("grant_sms_button")
+                    ) {
+                        Text(stringResource(R.string.grant_sms_permission))
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = needsWhatsAppAutoSendPrompt && !isWhatsAppAutoSendEnabled,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Surface(
+                color = ObsidianCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(imageVector = Icons.Rounded.AutoAwesome, contentDescription = null, tint = LavenderGlow)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.whatsapp_autosend_rationale),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismissWhatsAppAutoSend) {
+                        Text("Later", color = TextMuted)
+                    }
+                    Button(
+                        onClick = onOpenAccessibility,
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("enable_whatsapp_autosend_button")
+                    ) {
+                        Text(stringResource(R.string.enable_whatsapp_autosend_btn))
                     }
                 }
             }

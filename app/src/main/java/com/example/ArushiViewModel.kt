@@ -61,11 +61,29 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val _needsContactsPrompt = MutableStateFlow(false)
     val needsContactsPrompt: StateFlow<Boolean> = _needsContactsPrompt.asStateFlow()
 
+    private val _needsCallPrompt = MutableStateFlow(false)
+    val needsCallPrompt: StateFlow<Boolean> = _needsCallPrompt.asStateFlow()
+
+    private val _needsSmsPrompt = MutableStateFlow(false)
+    val needsSmsPrompt: StateFlow<Boolean> = _needsSmsPrompt.asStateFlow()
+
+    private val _needsWhatsAppAutoSendPrompt = MutableStateFlow(false)
+    val needsWhatsAppAutoSendPrompt: StateFlow<Boolean> = _needsWhatsAppAutoSendPrompt.asStateFlow()
+
     private val deviceActions = AndroidDeviceActions(
         context = application,
         logger = logger,
         onRequestContactsPermission = {
             _needsContactsPrompt.value = true
+        },
+        onRequestCallPermission = {
+            _needsCallPrompt.value = true
+        },
+        onRequestSmsPermission = {
+            _needsSmsPrompt.value = true
+        },
+        onNeedsWhatsAppAutoSendSetup = {
+            _needsWhatsAppAutoSendPrompt.value = true
         }
     )
 
@@ -293,6 +311,15 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val _hasContactsPermission = MutableStateFlow(deviceActions.hasContactsPermission())
     val hasContactsPermission: StateFlow<Boolean> = _hasContactsPermission.asStateFlow()
 
+    private val _hasCallPermission = MutableStateFlow(deviceActions.hasCallPhonePermission())
+    val hasCallPermission: StateFlow<Boolean> = _hasCallPermission.asStateFlow()
+
+    private val _hasSmsPermission = MutableStateFlow(deviceActions.hasSendSmsPermission())
+    val hasSmsPermission: StateFlow<Boolean> = _hasSmsPermission.asStateFlow()
+
+    private val _isWhatsAppAutoSendEnabled = MutableStateFlow(deviceActions.isWhatsAppAutoSendEnabled())
+    val isWhatsAppAutoSendEnabled: StateFlow<Boolean> = _isWhatsAppAutoSendEnabled.asStateFlow()
+
     private val _isBackgroundRestricted = MutableStateFlow(checkBackgroundRestricted())
     val isBackgroundRestricted: StateFlow<Boolean> = _isBackgroundRestricted.asStateFlow()
 
@@ -322,6 +349,23 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         if (_hasContactsPermission.value) {
             _needsContactsPrompt.value = false
             liveManager.resumePendingContactAction()
+        }
+        val callNow = deviceActions.hasCallPhonePermission()
+        _hasCallPermission.value = callNow
+        if (callNow) {
+            _needsCallPrompt.value = false
+            liveManager.resumePendingCallAction(true)
+        }
+        val smsNow = deviceActions.hasSendSmsPermission()
+        _hasSmsPermission.value = smsNow
+        if (smsNow) {
+            _needsSmsPrompt.value = false
+            liveManager.resumePendingSmsAction(true)
+        }
+        val waAutoSendNow = deviceActions.isWhatsAppAutoSendEnabled()
+        _isWhatsAppAutoSendEnabled.value = waAutoSendNow
+        if (waAutoSendNow) {
+            _needsWhatsAppAutoSendPrompt.value = false
         }
         _isBackgroundRestricted.value = checkBackgroundRestricted()
     }
@@ -377,8 +421,42 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun onCallPermissionResult(granted: Boolean) {
+        _hasCallPermission.value = granted
+        _needsCallPrompt.value = false
+        logger.log(
+            "PERMISSION",
+            if (granted) "Phone Call permission granted" else "Phone Call permission denied -> opening dialer instead"
+        )
+        liveManager.resumePendingCallAction(granted)
+    }
+
+    fun onSmsPermissionResult(granted: Boolean) {
+        _hasSmsPermission.value = granted
+        _needsSmsPrompt.value = false
+        logger.log(
+            "PERMISSION",
+            if (granted) "SMS permission granted" else "SMS permission denied -> opening Messages app instead"
+        )
+        liveManager.resumePendingSmsAction(granted)
+    }
+
     fun dismissContactsPrompt() {
         _needsContactsPrompt.value = false
+    }
+
+    fun dismissCallPrompt() {
+        _needsCallPrompt.value = false
+        liveManager.resumePendingCallAction(false)
+    }
+
+    fun dismissSmsPrompt() {
+        _needsSmsPrompt.value = false
+        liveManager.resumePendingSmsAction(false)
+    }
+
+    fun dismissWhatsAppAutoSendPrompt() {
+        _needsWhatsAppAutoSendPrompt.value = false
     }
 
     fun toggleCamera() {
@@ -504,17 +582,17 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
 
             val stepFrames = mutableListOf<FrameFeatures>()
             var stepFinished = false
-            val requiredFramesPerStep = 40 // ~0.5s of clean voiced vowels per sample
+            val requiredFramesPerStep = 65 // ~0.85s of voiced speech per sample for accurate formant calibration
             _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
                 isRecordingStep = true,
                 isTestingVoice = false,
                 stepProgress = 0f,
-                statusMessage = "Speak the phrase clearly…"
+                statusMessage = "Speak the phrase naturally…"
             )
 
             audioEngine.startMicrophoneCapture { pcmBytes ->
                 if (!_voiceEnrollmentState.value.isRecordingStep) return@startMicrophoneCapture
-                val extracted = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.008f)
+                val extracted = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.006f)
                 if (extracted.isNotEmpty()) {
                     var completedSnapshot: List<FrameFeatures>? = null
                     synchronized(stepFrames) {
@@ -533,13 +611,13 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
 
             voiceCaptureTimeoutJob?.cancel()
             voiceCaptureTimeoutJob = viewModelScope.launch {
-                delay(6_500)
+                delay(7_500)
                 var timedOutSnapshot: List<FrameFeatures>? = null
                 var insufficient = false
                 synchronized(stepFrames) {
                     if (!stepFinished && _voiceEnrollmentState.value.isRecordingStep) {
                         stepFinished = true
-                        if (stepFrames.size >= 16) {
+                        if (stepFrames.size >= 20) {
                             timedOutSnapshot = stepFrames.toList()
                         } else {
                             insufficient = true
@@ -553,7 +631,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                     _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
                         isRecordingStep = false,
                         stepProgress = 0f,
-                        statusMessage = "Voice was too quiet or short. Hold phone closer and try again."
+                        statusMessage = "Voice was too quiet or short. Speak clearly at normal distance and try again."
                     )
                 }
             }
@@ -576,7 +654,10 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                 viewModelScope.launch {
                     voiceProfileRepository.saveVoiceProfile(profile)
                     liveManager.updateActiveVoiceProfile(profile)
-                    logger.log("VOICE_ID", "Saved owner voiceprint (${profile.enrolledFrames} voiced frames)")
+                    logger.log(
+                        "VOICE_ID",
+                        "Saved owner voiceprint (${profile.enrolledFrames} voiced frames, calibrated=${"%.2f".format(VoiceprintEngine.effectiveThreshold(profile))})"
+                    )
                     _voiceEnrollmentState.value = VoiceEnrollmentUiState(
                         currentStep = 0,
                         completedSteps = 3,
@@ -616,7 +697,8 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             }
             stopVoiceIdCaptureOnly()
 
-            val window = ArrayDeque<FrameFeatures>(36)
+            val window = ArrayDeque<FrameFeatures>(28)
+            var silentChunkStreak = 0
             _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
                 isTestingVoice = true,
                 isRecordingStep = false,
@@ -627,25 +709,32 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
 
             audioEngine.startMicrophoneCapture { pcmBytes ->
                 if (!_voiceEnrollmentState.value.isTestingVoice) return@startMicrophoneCapture
-                val frames = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.008f)
-                if (frames.isNotEmpty()) {
-                    for (f in frames) {
-                        if (window.size >= 36) window.removeFirst()
-                        window.addLast(f)
+                val frames = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.006f)
+                if (frames.isEmpty()) {
+                    silentChunkStreak++
+                    if (silentChunkStreak >= 2 && window.isNotEmpty()) {
+                        // Reset buffer between speakers/pauses so another person's voice starts clean
+                        window.clear()
                     }
-                    if (window.size >= 10) {
-                        val activeProfile = voiceProfile.value ?: currentProfile
-                        val result = VoiceprintEngine.scoreFramesAgainstProfile(window.toList(), activeProfile)
-                        _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
-                            liveTestMatched = result.matched,
-                            liveTestScore = result.score,
-                            statusMessage = if (result.matched) {
-                                "Voice Confirmed (${(result.score * 100).toInt()}%) — Owner recognized!"
-                            } else {
-                                "Different Voice Blocked (${(result.score * 100).toInt()}%)"
-                            }
-                        )
-                    }
+                    return@startMicrophoneCapture
+                }
+                silentChunkStreak = 0
+                for (f in frames) {
+                    if (window.size >= 28) window.removeFirst()
+                    window.addLast(f)
+                }
+                if (window.size >= 6) {
+                    val activeProfile = voiceProfile.value ?: currentProfile
+                    val result = VoiceprintEngine.scoreFramesAgainstProfile(window.toList(), activeProfile)
+                    _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
+                        liveTestMatched = result.matched,
+                        liveTestScore = result.score,
+                        statusMessage = if (result.matched) {
+                            "Voice Confirmed (${(result.score * 100).toInt()}%) — Owner recognized!"
+                        } else {
+                            "Different Voice Blocked (${(result.score * 100).toInt()}%)"
+                        }
+                    )
                 }
             }
         }

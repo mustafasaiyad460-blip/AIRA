@@ -537,20 +537,20 @@ class DirectGeminiLiveClient(
             add(
                 decl(
                     name = "sendWhatsAppMessage",
-                    description = "Open a specific person's WhatsApp chat and write/pre-fill the complete message text inside WhatsApp so the user can review and tap Send. ALWAYS use this (NOT openWhatsApp) whenever the user asks to message, text, or write something to someone on WhatsApp.",
+                    description = "Open a specific person's WhatsApp chat, write the complete message text, and automatically send it when WhatsApp Auto-Send is enabled (or leave it ready if disabled). ALWAYS call this immediately whenever the user asks to message, text, or send something on WhatsApp—never call openWhatsApp instead.",
                     params = mapOf(
                         "recipient" to "Contact name (e.g. Rahul, Mom, Ammi) or phone number. Leave empty only if the user didn't name a recipient.",
-                        "message" to "The complete message text to write in WhatsApp, in the exact language or style the user requested."
+                        "message" to "The complete message text to send in WhatsApp, in the exact language or style the user requested."
                     )
                 )
             )
             add(
                 decl(
                     name = "sendSmsMessage",
-                    description = "Open the Android Messages/SMS app for a contact or phone number with the full message text pre-filled.",
+                    description = "Automatically send an SMS text message to a contact or phone number directly via Android SMS (or open Messages if permission isn't granted yet).",
                     params = mapOf(
                         "recipient" to "Contact name or phone number.",
-                        "message" to "The complete SMS text to write."
+                        "message" to "The complete SMS text to send."
                     )
                 )
             )
@@ -563,8 +563,8 @@ class DirectGeminiLiveClient(
             add(
                 decl(
                     name = "openApp",
-                    description = "Open a supported safe Android app by name (such as WhatsApp, YouTube, Instagram, Spotify, Maps, Chrome, Gmail, Phone).",
-                    params = mapOf("appName" to "Name of the app to open, e.g. YouTube, Instagram, Spotify, WhatsApp.")
+                    description = "Launch ANY installed Android app by name (e.g., YouTube, WhatsApp, Instagram, Facebook, Telegram, Spotify, Maps, Chrome, Gmail, Camera, Settings, Phone, Messages, Play Store, Paytm, PhonePe, Google Pay, Amazon, Flipkart, Truecaller, or any app installed on the user's phone). ALWAYS call this immediately whenever the user asks to open/launch/start an app in Hindi, Hinglish, or English.",
+                    params = mapOf("appName" to "Name of the app to open, e.g. YouTube, Instagram, Settings, Camera, Spotify, WhatsApp.")
                 )
             )
             add(
@@ -577,15 +577,15 @@ class DirectGeminiLiveClient(
             add(
                 decl(
                     name = "makeCall",
-                    description = "Open the Android phone dialer with a specific phone number ready to call.",
+                    description = "Immediately place a phone call to a specific phone number directly (or open dialer if Call permission hasn't been granted yet).",
                     params = mapOf("phoneNumber" to "Phone number digits (optionally with leading + country code).")
                 )
             )
             add(
                 decl(
                     name = "callContact",
-                    description = "Search the user's Android contacts by name (e.g. Mom, Mummy, Dad, Rahul) and open the dialer if exactly one match is found.",
-                    params = mapOf("contactName" to "Name of the contact to look up.")
+                    description = "Look up a person in the user's Android contacts by name (e.g. Mom, Mummy, Papa, Dad, Rahul) and immediately place the phone call directly when one match is found.",
+                    params = mapOf("contactName" to "Name of the contact to call.")
                 )
             )
             add(
