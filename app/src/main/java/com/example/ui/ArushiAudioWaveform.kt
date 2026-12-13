@@ -18,16 +18,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.live.AssistantState
+import com.example.ui.theme.AlmightyCrimson
 import com.example.ui.theme.AmberConnecting
 import com.example.ui.theme.CrimsonError
-import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.LavenderGlow
-import com.example.ui.theme.NeonMagenta
-import com.example.ui.theme.RoseGlow
+import com.example.ui.theme.LocalPersonaPalette
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -39,6 +36,7 @@ fun ArushiAudioWaveform(
     speakerLevel: Float,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalPersonaPalette.current
     var phase by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var startNanos = 0L
@@ -55,7 +53,7 @@ fun ArushiAudioWaveform(
         isAudioOut -> speakerLevel
         assistantState == AssistantState.LISTENING -> micLevel
         assistantState == AssistantState.CONNECTING -> 0.25f
-        else -> 0.04f
+        else -> 0.05f
     }
     val smoothLevel by animateFloatAsState(
         targetValue = rawLevel,
@@ -65,22 +63,21 @@ fun ArushiAudioWaveform(
 
     val primaryAccent = when {
         assistantState == AssistantState.ERROR -> CrimsonError
-        emotion == ArushiEmotion.ANGRY -> Color(0xFFFF4D6D)
-        emotion == ArushiEmotion.SHY -> RoseGlow
-        isAudioOut -> NeonMagenta
+        emotion == ArushiEmotion.ANGRY -> AlmightyCrimson
+        isAudioOut -> palette.secondaryAccent
         assistantState == AssistantState.LISTENING -> EmeraldOnline
         assistantState == AssistantState.CONNECTING -> AmberConnecting
-        else -> ElectricViolet
+        else -> palette.primaryAccent
     }
-    val secondaryAccent = if (isAudioOut) LavenderGlow else ElectricViolet
+    val secondaryAccent = if (isAudioOut) palette.brightAccent else palette.primaryAccent
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(26.dp)
+            .height(24.dp)
     ) {
-        val barCount = 29
-        val spacing = size.width / (barCount * 1.65f)
+        val barCount = 27
+        val spacing = size.width / (barCount * 1.68f)
         val barWidth = ((size.width - spacing * (barCount - 1)) / barCount).coerceAtLeast(3f)
         val totalW = barCount * barWidth + (barCount - 1) * spacing
         val startX = (size.width - totalW) / 2f
@@ -98,14 +95,14 @@ fun ArushiAudioWaveform(
             val activeBoost = if (isAudioOut || assistantState == AssistantState.LISTENING) {
                 (0.22f + smoothLevel * 0.85f) * (0.35f + harmonic * 0.65f)
             } else {
-                0.18f + 0.12f * harmonic
+                0.18f + 0.14f * harmonic
             }
 
             val barH = (size.height * activeBoost * envelope).coerceIn(minHeight, size.height * 0.94f)
             val x = startX + i * (barWidth + spacing)
             val y = centerY - barH / 2f
-            val alpha = (0.38f + 0.58f * envelope * (if (isAudioOut || assistantState == AssistantState.LISTENING) 1f else 0.6f))
-                .coerceIn(0.2f, 0.96f)
+            val alpha = (0.42f + 0.54f * envelope * (if (isAudioOut || assistantState == AssistantState.LISTENING) 1f else 0.68f))
+                .coerceIn(0.22f, 0.96f)
 
             drawRoundRect(
                 brush = Brush.verticalGradient(

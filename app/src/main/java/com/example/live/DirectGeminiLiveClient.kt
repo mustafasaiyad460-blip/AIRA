@@ -87,6 +87,7 @@ class DirectGeminiLiveClient(
     suspend fun connect(
         apiKey: String,
         systemPrompt: String,
+        voiceName: String = "Charon",
         listener: DirectGeminiLiveListener
     ): String {
         val trimmedKey = apiKey.trim()
@@ -97,11 +98,12 @@ class DirectGeminiLiveClient(
 
         for ((index, modelName) in CANDIDATE_MODELS.withIndex()) {
             try {
-                logger.log("LIVE_WS", "Connecting direct Gemini Live WebSocket ($modelName)")
+                logger.log("LIVE_WS", "Connecting direct Gemini Live WebSocket ($modelName, voice=$voiceName)")
                 connectSingleModel(
                     apiKey = trimmedKey,
                     modelName = modelName,
                     systemPrompt = systemPrompt,
+                    voiceName = voiceName,
                     listener = listener
                 )
                 return modelName
@@ -126,6 +128,7 @@ class DirectGeminiLiveClient(
         apiKey: String,
         modelName: String,
         systemPrompt: String,
+        voiceName: String,
         listener: DirectGeminiLiveListener
     ) {
         activeModelName = modelName
@@ -140,7 +143,7 @@ class DirectGeminiLiveClient(
         val ws = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 logger.log("LIVE_WS", "WebSocket opened (HTTP ${response.code}); sending setup for $modelName")
-                val setupPayload = buildSetupPayload(modelName, systemPrompt)
+                val setupPayload = buildSetupPayload(modelName, systemPrompt, voiceName)
                 webSocket.send(setupPayload)
             }
 
@@ -472,7 +475,11 @@ class DirectGeminiLiveClient(
         runCatching { ws?.close(1000, "Session ended by user") }
     }
 
-    private fun buildSetupPayload(modelName: String, systemPrompt: String): String {
+    private fun buildSetupPayload(
+        modelName: String,
+        systemPrompt: String,
+        voiceName: String
+    ): String {
         val payload = buildJsonObject {
             put("setup", buildJsonObject {
                 put("model", JsonPrimitive("models/$modelName"))
@@ -483,7 +490,7 @@ class DirectGeminiLiveClient(
                     put("speechConfig", buildJsonObject {
                         put("voiceConfig", buildJsonObject {
                             put("prebuiltVoiceConfig", buildJsonObject {
-                                put("voiceName", JsonPrimitive("Leda"))
+                                put("voiceName", JsonPrimitive(voiceName))
                             })
                         })
                     })

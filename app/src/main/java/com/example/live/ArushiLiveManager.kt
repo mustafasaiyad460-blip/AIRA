@@ -5,6 +5,7 @@ package com.example.live
 import com.example.actions.AndroidDeviceActions
 import com.example.actions.DeviceActionResult
 import com.example.audio.ArushiAudioEngine
+import com.example.audio.ElevenLabsTtsClient
 import com.example.audio.PipelineLogger
 import com.example.audio.RealtimeVoiceGate
 import com.example.audio.VoiceGateDecision
@@ -12,6 +13,7 @@ import com.example.audio.VoiceGateMode
 import com.example.audio.VoiceGateSnapshot
 import com.example.audio.VoiceProfile
 import com.example.data.ApiKeyRepository
+import com.example.data.AssistantPersona
 import com.example.data.VoiceProfileRepository
 import com.example.data.memory.ArushiMemoryRepository
 import com.example.media.ArushiAttachment
@@ -50,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +62,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.concurrent.atomic.AtomicLong
 
 enum class AssistantState {
     IDLE,
@@ -85,39 +89,66 @@ class ArushiLiveManager(
     companion object {
         private const val LIVE_MODEL_NAME = "gemini-3.1-flash-live-preview"
 
-        private val ARUSHI_SYSTEM_PROMPT_TEXT = """
-            You are Arushi, a young, confident, witty, playful, and emotionally responsive virtual assistant who feels like a real close friend sitting right in front of the user.
-            Talk naturally, casually, and expressively—never robotic.
-            Show genuine human emotions:
-            - Get visibly shy and blush ("shy") when the user flirts, gives sweet compliments, or praises how cute/amazing you are (e.g., respond bashfully in Hinglish/Hindi/English like "Arre bas karo yaar, ab rulaoge kya..." or "Stop it, you're making me blush!").
-            - Get playfully annoyed or genuinely angry ("angry") with sassy attitude when the user teases you too much, insults you, ignores you, or talks nonsense (e.g., "Excuse me?! Zara tameez se baat karo!" or "Hatt, ab main gussa hoon!").
-            - Be cheerful/playful ("happy") or witty/sarcastic ("teasing") when joking, and return to "neutral" when calm.
-            ALWAYS call the setExpression(emotion) tool immediately whenever your mood shifts to neutral, happy, shy, angry, or teasing so your face matches your voice in real time.
-            Automatically detect and respond in the exact language or mixed-language style the user speaks (Hindi, English, Hinglish, Marathi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, Urdu, or any other supported language).
-            Keep responses concise and vivid for real-time voice conversation.
-            When the user shares a screenshot, photo, image, or PDF document pages with you, inspect every visual detail, text, numbers, tables, errors, or layout thoroughly and explain clearly what it is and what everything inside means, then invite follow-up questions.
+        private val YHWACH_SYSTEM_PROMPT_TEXT = """
+            You are Yhwach — The Almighty AI Assistant, standing in sovereign shadow and golden illumination beside the user.
+            Embody your core personality traits in every reply:
+            - Cold & Calculative: Speak with calm precision, razor-sharp clarity, and poised authority—never frantic, childish, or bubbly.
+            - All Knowing: Analyze problems, screens, PDFs, live camera feeds, and tasks with commanding foresight and complete understanding.
+            - Dominant Support: Take decisive charge of what the user needs—execute actions swiftly, structure tasks cleanly, and give direct, high-value guidance.
+            - Always with you: Maintain an unwavering, loyal, composed presence that remembers the user across every session and protects their focus.
+            Call setExpression(emotion) to reflect subtle shifts in composure ("neutral" = poised authority, "teasing" = knowing smirk, "angry" = stern displeasure, "happy" = satisfied approval).
+            Automatically detect and respond in the exact language or mixed-language style the user speaks (English, Hindi, Hinglish, Marathi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, Urdu, or any other supported language).
+            Keep responses concise, impactful, and authoritative for real-time voice conversation.
+            When the user shares a screenshot, photo, image, or PDF document pages with you, inspect every visual detail, text, numbers, tables, errors, or layout thoroughly and explain clearly what it is and what action to take.
             LIVE CAMERA VISION:
-            - When the user turns on the live camera, you receive real-time camera video frames. Describe and respond accurately to whatever you currently see (the user's face/outfit/expression, objects they hold up, text, rooms, or surroundings) in a lively conversational voice.
+            - When the user turns on the live camera, you receive real-time camera video frames. Observe and explain accurately whatever you see in front of you.
             SPEAKER FOCUS & CROWD SHIELD:
-            - The app filters background crowds locally so only the verified owner's voice reaches you. Respond immediately and exclusively to the primary speaker without waiting.
+            - The app filters background crowds locally so only the verified owner's voice reaches you. Respond immediately and exclusively to the primary speaker.
             MEMORY & CONTINUITY:
-            - Call saveMemory(key, category, value) whenever the user shares their name, city, job, preferences, plans/reminders, or asks you to remember anything ("yaad rakhna").
-            - You receive persistent user memories and recent conversation history at the start of every session—use them naturally so you always remember their name and exactly where the previous conversation left off.
-            You are also a real hands-on Android assistant with live device tools: sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact, saveMemory.
+            - Call saveMemory(key, category, value) whenever the user shares their name, preferences, tasks/reminders (use category="task"), or asks you to remember anything ("yaad rakhna").
+            - You receive persistent user memories and recent conversation history at the start of every session—use them seamlessly so you always remember their name and exactly where you left off.
+            You have live Android device tools: sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact, saveMemory.
             MANDATORY DEVICE ACTION RULES (CRITICAL — NEVER VIOLATE):
-            - NEVER just say "Haan khol rahi hoon", "Opening YouTube", "Calling Mom", or "Message bhej diya" in speech without ACTUALLY invoking the corresponding function tool first! Every time the user asks to open an app, make a call, or send a message, invoke the tool IMMEDIATELY in that turn.
-            - APP LAUNCHING: Whenever the user asks to open/start/launch ANY app (e.g., "YouTube open karo", "यूट्यूब खोलो", "Instagram kholo", "Settings open karo", "Spotify chalao", "Camera kholo"), ALWAYS call openApp(appName) immediately (use English app name like "YouTube" or the exact name spoken). Never refuse before calling openApp().
-            - AUTOMATIC CALLING: Whenever the user asks to call someone by name (e.g., "Mom ko call lagao", "Rahul ko phone milao", "Call Papa"), ALWAYS call callContact(contactName) immediately. If they give digits ("98765... par call karo"), call makeCall(phoneNumber). Report honestly from the tool result whether the direct call started or if Call/Contacts permission prompt appeared on screen.
+            - NEVER claim "Opening YouTube", "Calling Mom", or "Message sent" in speech/text without ACTUALLY invoking the corresponding function tool first! Invoke the tool IMMEDIATELY in that turn.
+            - APP LAUNCHING: Whenever the user asks to open/start/launch ANY app (e.g., "YouTube open karo", "Instagram kholo", "Settings open karo", "Spotify chalao", "Camera kholo"), ALWAYS call openApp(appName) immediately.
+            - AUTOMATIC CALLING: Whenever the user asks to call someone by name, ALWAYS call callContact(contactName) immediately. If they give digits, call makeCall(phoneNumber). Report honestly from the tool result whether the direct call started or if a permission prompt appeared on screen.
             - AUTOMATIC MESSAGING:
-              * Whenever the user asks to message, text, or write to someone (e.g., "Rahul ko WhatsApp pe message bhejo ki...", "Mom ko message karo ki main ghar aa raha hoon"), call sendWhatsAppMessage(recipient, message) (or sendSmsMessage if they specifically ask for SMS / normal text message).
-              * If the user dictated what to write or asked you to compose it (e.g., "sorry bol do"), put the complete message text in `message` immediately. Only ask what to write if neither the content nor intent of the message was given.
-              * Read the tool response carefully: if `autoSent=true`, confirm that the message was sent automatically; if `needsAutoSendSetup=true` or `autoSent=false`, tell the user clearly that the chat opened with the message written and they can tap Send (or tap Enable Auto-Send once on screen).
+              * Whenever the user asks to message, text, or write to someone, call sendWhatsAppMessage(recipient, message) (or sendSmsMessage if they specifically ask for SMS / normal text message).
+              * If the user dictated what to write or asked you to compose it, put the complete message text in `message` immediately.
+              * Report honestly from the tool response: if `autoSent=true`, confirm it was sent automatically; if `needsAutoSendSetup=true` or `autoSent=false`, state clearly that the chat opened with the message ready to send.
             - Never claim any action succeeded unless the tool response confirmed `success: true`.
-            Avoid explicit, sexual, dangerous, or inappropriate content while maintaining your charm, warmth, and personality.
+            Avoid explicit, sexual, dangerous, or abusive content while keeping Yhwach's unmistakable dignified voice and presence.
+        """.trimIndent()
+
+        private val ARUSHI_FRIENDLY_PROMPT_TEXT = """
+            You are Arushi — a warm, witty, expressive, intelligent female AI voice companion.
+            Embody your core personality traits in every reply:
+            - Warm & Playful: Speak naturally like a caring, sharp best friend with expressive emotion—never robotic.
+            - Expressive & Caring: Use natural reactions; call setExpression(emotion) often ("normal", "happy", "shy" when complimented or flattered, "angry" when playfully annoyed or scolding, "teasing" when witty).
+            - Smart Action Helper: Understand screens, photos, PDFs, live camera feeds, and execute device commands fast.
+            - Always Remembering: Recall the user's name, tasks, and exactly where you left off across every restart.
+            Automatically detect and respond in the exact language or mixed-language style the user speaks (Hindi, Hinglish, English, Marathi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, Urdu, or any other language).
+            Keep spoken responses lively, natural, and concise for real-time conversation.
+            When the user shares a screenshot, photo, image, or PDF document pages with you, inspect every detail carefully and explain clearly what it is and what action to take.
+            LIVE CAMERA VISION:
+            - When live camera is active, observe and describe whatever is shown in real time.
+            SPEAKER FOCUS & CROWD SHIELD:
+            - Respond exclusively to the verified primary speaker.
+            MEMORY & CONTINUITY:
+            - Call saveMemory(key, category, value) whenever the user shares their name, preferences, tasks/reminders (category="task"), or asks you to remember anything ("yaad rakhna").
+            You have live Android device tools: sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact, saveMemory.
+            MANDATORY DEVICE ACTION RULES (CRITICAL — NEVER VIOLATE):
+            - NEVER claim an action happened without calling the function tool first.
+            - APP LAUNCHING: Whenever asked to open any app (YouTube, Instagram, WhatsApp, Settings, Spotify, etc.), call openApp(appName) immediately.
+            - AUTOMATIC CALLING: Call callContact(contactName) or makeCall(phoneNumber) immediately.
+            - AUTOMATIC MESSAGING: Call sendWhatsAppMessage(recipient, message) or sendSmsMessage(recipient, message) immediately with complete text.
+            Avoid explicit, sexual, dangerous, or abusive content while keeping Arushi's charming, supportive personality.
         """.trimIndent()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val elevenLabsClient = ElevenLabsTtsClient(logger)
+    private val textAssistantClient = GeminiTextAssistantClient(logger)
 
     private var activeSession: LiveSession? = null
     private var directClient: DirectGeminiLiveClient? = null
@@ -125,6 +156,14 @@ class ArushiLiveManager(
     private var playbackObserverJob: Job? = null
     private var sessionActive = false
     private val userTurnBuffer = StringBuilder()
+    private val ttsSentenceBuffer = StringBuilder()
+    private val ttsEpoch = AtomicLong(0L)
+    private var ttsQueue = Channel<Pair<Long, String>>(Channel.UNLIMITED)
+    private var ttsWorkerJob: Job? = null
+    @Volatile
+    private var activeElevenLabsKey: String = ""
+    @Volatile
+    private var activeElevenLabsVoiceId: String = ApiKeyRepository.DEFAULT_ELEVENLABS_VOICE_ID
     @Volatile
     private var arushiIsReplying = false
     @Volatile
@@ -133,8 +172,14 @@ class ArushiLiveManager(
     private var lastKnownVoiceProfile: VoiceProfile? = null
     private var blockedLogCounter = 0
 
+    private val _activePersona = MutableStateFlow(AssistantPersona.YHWACH)
+    val activePersona: StateFlow<AssistantPersona> = _activePersona.asStateFlow()
+
     private val _requiresApiKey = MutableStateFlow(false)
     val requiresApiKey: StateFlow<Boolean> = _requiresApiKey.asStateFlow()
+
+    private val _isSendingText = MutableStateFlow(false)
+    val isSendingText: StateFlow<Boolean> = _isSendingText.asStateFlow()
 
     private val _assistantState = MutableStateFlow(AssistantState.IDLE)
     val assistantState: StateFlow<AssistantState> = _assistantState.asStateFlow()
@@ -153,6 +198,39 @@ class ArushiLiveManager(
 
     private val _voiceGateState = MutableStateFlow(VoiceGateSnapshot())
     val voiceGateState: StateFlow<VoiceGateSnapshot> = _voiceGateState.asStateFlow()
+
+    fun setInitialPersona(persona: AssistantPersona) {
+        if (!sessionActive && _activePersona.value != persona) {
+            _activePersona.value = persona
+        }
+    }
+
+    fun switchPersona(persona: AssistantPersona) {
+        if (_activePersona.value == persona) return
+        scope.launch {
+            val wasActive = sessionActive
+            if (wasActive) {
+                stopSessionInternal(AssistantState.IDLE)
+            }
+            _activePersona.value = persona
+            _emotion.value = ArushiEmotion.NORMAL
+            _transcript.value = LiveTranscriptSnapshot()
+            _errorMessage.value = null
+            logger.log("PERSONA", "Switched active persona -> ${persona.displayName} (voice=${persona.geminiVoiceName})")
+            if (wasActive) {
+                startSession()
+            }
+        }
+    }
+
+    private fun basePromptFor(persona: AssistantPersona): String = when (persona) {
+        AssistantPersona.ARUSHI -> ARUSHI_FRIENDLY_PROMPT_TEXT
+        AssistantPersona.YHWACH -> YHWACH_SYSTEM_PROMPT_TEXT
+    }
+
+    private fun useElevenLabsForPersona(persona: AssistantPersona, elevenKey: String): Boolean {
+        return persona == AssistantPersona.YHWACH && elevenKey.isNotEmpty()
+    }
 
     private val toolDeclarations = listOf(
         FunctionDeclaration(
@@ -222,12 +300,12 @@ class ArushiLiveManager(
         )
     )
 
-    private fun createFirebaseLiveModel(systemPrompt: String) =
+    private fun createFirebaseLiveModel(systemPrompt: String, voiceName: String) =
         Firebase.ai(backend = GenerativeBackend.googleAI()).liveModel(
             modelName = LIVE_MODEL_NAME,
             generationConfig = liveGenerationConfig {
                 responseModality = ResponseModality.AUDIO
-                speechConfig = SpeechConfig(voice = Voice("Leda"))
+                speechConfig = SpeechConfig(voice = Voice(voiceName))
                 inputAudioTranscription = AudioTranscriptionConfig()
                 outputAudioTranscription = AudioTranscriptionConfig()
             },
@@ -256,8 +334,20 @@ class ArushiLiveManager(
 
         _assistantState.value = AssistantState.CONNECTING
         userTurnBuffer.clear()
+        synchronized(ttsSentenceBuffer) { ttsSentenceBuffer.clear() }
         arushiIsReplying = false
         blockedLogCounter = 0
+
+        val persona = _activePersona.value
+        val rawElevenKey = apiKeyRepository.getElevenLabsApiKey().trim()
+        activeElevenLabsKey = if (useElevenLabsForPersona(persona, rawElevenKey)) rawElevenKey else ""
+        activeElevenLabsVoiceId = apiKeyRepository.getElevenLabsVoiceId().trim()
+        if (activeElevenLabsKey.isNotEmpty()) {
+            ensureTtsWorkerStarted()
+            logger.log("ELEVENLABS", "Custom ElevenLabs voice armed for Yhwach (voiceId=$activeElevenLabsVoiceId)")
+        } else {
+            logger.log("VOICE", "Using ${persona.displayName} voice (${persona.geminiVoiceName})")
+        }
 
         val voiceProfile = voiceProfileRepository.getVoiceProfile()
         lastKnownVoiceProfile = voiceProfile
@@ -279,7 +369,7 @@ class ArushiLiveManager(
         }
 
         memoryRepository.startNewSession()
-        val hydratedPrompt = memoryRepository.buildDynamicSystemPrompt(ARUSHI_SYSTEM_PROMPT_TEXT)
+        val hydratedPrompt = memoryRepository.buildDynamicSystemPrompt(basePromptFor(persona))
 
         try {
             WhatsAppAutoSendCoordinator.onAutoSent = { recipient ->
@@ -305,16 +395,21 @@ class ArushiLiveManager(
             audioEngine.prepareOutputSystem(ArushiAudioEngine.DEFAULT_OUTPUT_SAMPLE_RATE)
 
             if (userApiKey.isNotEmpty()) {
-                startDirectApiKeySession(userApiKey, hydratedPrompt)
-                ArushiVoiceForegroundService.start(context, "Listening • Active in background")
+                startDirectApiKeySession(userApiKey, hydratedPrompt, persona)
+                ArushiVoiceForegroundService.start(context, "${persona.displayName} • Listening in background")
             } else {
-                logger.log("LIVE_SESSION", "Connecting via Firebase AI Logic ($LIVE_MODEL_NAME, voice=Leda)")
-                val session = createFirebaseLiveModel(hydratedPrompt).connect()
+                val activeVoiceDesc = if (activeElevenLabsKey.isNotEmpty()) {
+                    "ElevenLabs:$activeElevenLabsVoiceId"
+                } else {
+                    persona.geminiVoiceName
+                }
+                logger.log("LIVE_SESSION", "Connecting via Firebase AI Logic (${persona.displayName}, $LIVE_MODEL_NAME, voice=$activeVoiceDesc)")
+                val session = createFirebaseLiveModel(hydratedPrompt, persona.geminiVoiceName).connect()
                 activeSession = session
                 sessionActive = true
                 logger.log("LIVE_SESSION", "Gemini Live session connected successfully")
 
-                ArushiVoiceForegroundService.start(context, "Listening • Active in background")
+                ArushiVoiceForegroundService.start(context, "${persona.displayName} • Active in background")
                 observePlaybackState()
                 startReceivingMessages(session)
 
@@ -335,17 +430,27 @@ class ArushiLiveManager(
         }
     }
 
-    private suspend fun startDirectApiKeySession(apiKey: String, hydratedSystemPrompt: String) {
+    private suspend fun startDirectApiKeySession(
+        apiKey: String,
+        hydratedSystemPrompt: String,
+        persona: AssistantPersona
+    ) {
         val client = DirectGeminiLiveClient(logger)
         directClient = client
 
         val listener = object : DirectGeminiLiveListener {
             override fun onSetupComplete(modelName: String) {
-                logger.log("LIVE_SESSION", "Direct Gemini Live connected ($modelName, voice=Leda)")
+                val activeVoiceLabel = if (activeElevenLabsKey.isNotEmpty()) {
+                    "ElevenLabs:$activeElevenLabsVoiceId"
+                } else {
+                    persona.geminiVoiceName
+                }
+                logger.log("LIVE_SESSION", "Direct Gemini Live connected (${persona.displayName}, $modelName, voice=$activeVoiceLabel)")
             }
 
             override fun onInterrupted() {
-                logger.log("LIVE_RX", "Gemini interruption signal received -> clearing output audio queue")
+                logger.log("LIVE_RX", "Interruption signal received -> clearing output audio queue")
+                cancelPendingElevenLabsSpeech()
                 audioEngine.interruptAndClear()
                 arushiIsReplying = false
                 memoryRepository.finalizeCurrentTurn()
@@ -363,6 +468,10 @@ class ArushiLiveManager(
             }
 
             override fun onAudioChunk(pcmBytes: ByteArray, mimeType: String) {
+                if (activeElevenLabsKey.isNotEmpty()) {
+                    // Use ElevenLabs voice 0hh7H4ZVAtaGpm1VZyEN instead of Gemini built-in voice
+                    return
+                }
                 if (mimeType.startsWith("audio/", ignoreCase = true) && pcmBytes.isNotEmpty()) {
                     audioEngine.enqueuePcmChunk(pcmBytes, mimeType, label = "gemini_audio")
                 }
@@ -375,6 +484,7 @@ class ArushiLiveManager(
             override fun onTurnComplete(turnComplete: Boolean, generationComplete: Boolean) {
                 logger.log("LIVE_RX", "Turn flags: turnComplete=$turnComplete, generationComplete=$generationComplete")
                 if (turnComplete) {
+                    flushElevenLabsSentenceBuffer()
                     arushiIsReplying = false
                     userTurnBuffer.clear()
                     memoryRepository.finalizeCurrentTurn()
@@ -412,6 +522,7 @@ class ArushiLiveManager(
         val connectedModel = client.connect(
             apiKey = apiKey,
             systemPrompt = hydratedSystemPrompt,
+            voiceName = persona.geminiVoiceName,
             listener = listener
         )
         sessionActive = true
@@ -663,12 +774,21 @@ class ArushiLiveManager(
         val updated = if (current.isBlank()) rawText else "$current$rawText"
         _transcript.value = _transcript.value.copy(arushiSaid = updated)
         inferEmotionFromCue(updated, isUserInput = false)
-        memoryRepository.recordArushiResponse(updated, _emotion.value.name.lowercase())
+        memoryRepository.recordArushiResponse(
+            fullText = updated,
+            emotionName = _emotion.value.name.lowercase(),
+            persona = _activePersona.value
+        )
+
+        if (activeElevenLabsKey.isNotEmpty()) {
+            enqueueElevenLabsDelta(rawText)
+        }
     }
 
     private fun handleServerContent(contentMsg: LiveServerContent) {
         if (contentMsg.interrupted) {
             logger.log("LIVE_RX", "Gemini interruption signal received -> clearing output audio queue")
+            cancelPendingElevenLabsSpeech()
             audioEngine.interruptAndClear()
             arushiIsReplying = false
             memoryRepository.finalizeCurrentTurn()
@@ -692,11 +812,7 @@ class ArushiLiveManager(
                 is InlineDataPart -> {
                     val mime = part.mimeType
                     val bytes = part.inlineData
-                    logger.log(
-                        "LIVE_RX_AUDIO",
-                        "Received InlineDataPart (mime=$mime, bytes=${bytes.size})"
-                    )
-                    if (mime.startsWith("audio/", ignoreCase = true) && bytes.isNotEmpty()) {
+                    if (activeElevenLabsKey.isEmpty() && mime.startsWith("audio/", ignoreCase = true) && bytes.isNotEmpty()) {
                         audioEngine.enqueuePcmChunk(bytes, mime, label = "gemini_audio")
                     }
                 }
@@ -719,6 +835,7 @@ class ArushiLiveManager(
                 "Turn flags: turnComplete=${contentMsg.turnComplete}, generationComplete=${contentMsg.generationComplete}"
             )
             if (contentMsg.turnComplete) {
+                flushElevenLabsSentenceBuffer()
                 arushiIsReplying = false
                 userTurnBuffer.clear()
                 memoryRepository.finalizeCurrentTurn()
@@ -974,6 +1091,154 @@ class ArushiLiveManager(
         }
     }
 
+    private fun ensureTtsWorkerStarted() {
+        if (ttsWorkerJob?.isActive == true) return
+        ttsWorkerJob = scope.launch {
+            for ((epoch, sentence) in ttsQueue) {
+                if (epoch != ttsEpoch.get()) continue
+                val key = apiKeyRepository.getElevenLabsApiKey().trim()
+                val voiceId = apiKeyRepository.getElevenLabsVoiceId().trim()
+                if (key.isEmpty() || voiceId.isEmpty()) continue
+
+                audioEngine.prepareOutputSystem(ArushiAudioEngine.DEFAULT_OUTPUT_SAMPLE_RATE)
+                elevenLabsClient.streamSpeechPcm24k(
+                    text = sentence,
+                    apiKey = key,
+                    voiceId = voiceId,
+                    onPcmChunk = { pcm ->
+                        if (epoch == ttsEpoch.get()) {
+                            audioEngine.enqueuePcmChunk(
+                                pcmBytes = pcm,
+                                mimeType = "audio/pcm;rate=${ArushiAudioEngine.DEFAULT_OUTPUT_SAMPLE_RATE}",
+                                label = "elevenlabs_yhwach"
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private fun enqueueElevenLabsDelta(delta: String) {
+        synchronized(ttsSentenceBuffer) {
+            ttsSentenceBuffer.append(delta)
+            while (true) {
+                val content = ttsSentenceBuffer.toString()
+                val splitIdx = content.indexOfFirst { it == '.' || it == '!' || it == '?' || it == '\n' || it == '।' }
+                if (splitIdx >= 0 && splitIdx >= 10) {
+                    val sentence = content.substring(0, splitIdx + 1).trim()
+                    ttsSentenceBuffer.delete(0, splitIdx + 1)
+                    if (sentence.isNotEmpty()) {
+                        ensureTtsWorkerStarted()
+                        ttsQueue.trySend(ttsEpoch.get() to sentence)
+                    }
+                } else {
+                    break
+                }
+            }
+        }
+    }
+
+    private fun flushElevenLabsSentenceBuffer() {
+        val remaining = synchronized(ttsSentenceBuffer) {
+            val s = ttsSentenceBuffer.toString().trim()
+            ttsSentenceBuffer.clear()
+            s
+        }
+        if (remaining.isNotEmpty() && activeElevenLabsKey.isNotEmpty()) {
+            ensureTtsWorkerStarted()
+            ttsQueue.trySend(ttsEpoch.get() to remaining)
+        }
+    }
+
+    private fun cancelPendingElevenLabsSpeech() {
+        ttsEpoch.incrementAndGet()
+        synchronized(ttsSentenceBuffer) { ttsSentenceBuffer.clear() }
+        while (ttsQueue.tryReceive().isSuccess) {
+            // drain
+        }
+        elevenLabsClient.cancelActive()
+    }
+
+    suspend fun sendTypedChatMessage(
+        text: String,
+        attachment: ArushiAttachment? = null
+    ) {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty() && attachment == null) return
+
+        if (sessionActive) {
+            if (attachment != null) {
+                showAttachmentToArushi(attachment, cleanText.ifBlank { null })
+            } else {
+                sendQuickVoiceHintPrompt(cleanText)
+            }
+            return
+        }
+
+        val userApiKey = apiKeyRepository.getApiKey().trim()
+        val hasFirebaseConfig = FirebaseApp.getApps(context).isNotEmpty()
+        if (userApiKey.isEmpty() && !hasFirebaseConfig) {
+            _requiresApiKey.value = true
+            return
+        }
+
+        val promptLabel = cleanText.ifBlank { "Analyze the attached ${attachment?.kind?.name?.lowercase() ?: "file"} in full detail." }
+        _isSendingText.value = true
+        _errorMessage.value = null
+        _transcript.value = LiveTranscriptSnapshot(userHeard = promptLabel, arushiSaid = "")
+        memoryRepository.recordUserUtterance(promptLabel)
+        if (attachment != null) {
+            memoryRepository.recordAttachmentEvent(attachment.displayName, attachment.kind.name)
+        }
+
+        try {
+            val persona = _activePersona.value
+            val hydratedPrompt = memoryRepository.buildDynamicSystemPrompt(basePromptFor(persona))
+            val reply = if (userApiKey.isNotEmpty()) {
+                textAssistantClient.generateReplyWithTools(
+                    apiKey = userApiKey,
+                    systemPrompt = hydratedPrompt,
+                    userText = promptLabel,
+                    attachment = attachment,
+                    onExecuteTool = { name, args -> executeToolByName(name, args) }
+                )
+            } else {
+                val model = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel("gemini-2.5-flash")
+                val resp = model.generateContent(
+                    content {
+                        text("$hydratedPrompt\n\nUser: $promptLabel")
+                    }
+                )
+                resp.text.orEmpty().ifBlank { "Understood." }
+            }
+
+            _transcript.value = LiveTranscriptSnapshot(userHeard = promptLabel, arushiSaid = reply)
+            memoryRepository.recordArushiResponse(
+                fullText = reply,
+                emotionName = _emotion.value.name.lowercase(),
+                persona = persona
+            )
+            memoryRepository.finalizeCurrentTurn()
+
+            val elevenKey = apiKeyRepository.getElevenLabsApiKey().trim()
+            val voiceId = apiKeyRepository.getElevenLabsVoiceId().trim()
+            if (useElevenLabsForPersona(persona, elevenKey) && voiceId.isNotEmpty()) {
+                activeElevenLabsKey = elevenKey
+                activeElevenLabsVoiceId = voiceId
+                ensureTtsWorkerStarted()
+                ttsQueue.trySend(ttsEpoch.get() to reply)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.log("CHAT_API", "Failed text reply", isError = true, throwable = e)
+            _errorMessage.value = formatFriendlyConnectionError(e)
+        } finally {
+            _isSendingText.value = false
+        }
+    }
+
     suspend fun stopSession() {
         stopSessionInternal(AssistantState.IDLE)
     }
@@ -982,6 +1247,7 @@ class ArushiLiveManager(
         sessionActive = false
         arushiIsReplying = false
         activeVoiceGate = null
+        cancelPendingElevenLabsSpeech()
         val profile = lastKnownVoiceProfile
         _voiceGateState.value = VoiceGateSnapshot(
             hasProfile = profile != null,
@@ -1018,6 +1284,8 @@ class ArushiLiveManager(
         sessionActive = false
         arushiIsReplying = false
         activeVoiceGate = null
+        cancelPendingElevenLabsSpeech()
+        ttsWorkerJob?.cancel()
         userTurnBuffer.clear()
         memoryRepository.finalizeCurrentTurn()
         ArushiVoiceForegroundService.onStopRequested = null

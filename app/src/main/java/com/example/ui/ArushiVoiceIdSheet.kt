@@ -64,12 +64,11 @@ import com.example.VoiceEnrollmentUiState
 import com.example.audio.VoiceLockStrictness
 import com.example.audio.VoiceProfile
 import com.example.audio.VoiceprintEngine
+import com.example.data.AssistantPersona
 import com.example.ui.theme.AmberConnecting
 import com.example.ui.theme.CrimsonError
-import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.LavenderGlow
-import com.example.ui.theme.NeonMagenta
+import com.example.ui.theme.LocalPersonaPalette
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianCardBorder
 import com.example.ui.theme.ObsidianDeep
@@ -79,6 +78,7 @@ import com.example.ui.theme.TextSecondary
 
 @Composable
 fun VoiceIdShieldSheet(
+    activePersona: AssistantPersona,
     voiceProfile: VoiceProfile?,
     enrollmentState: VoiceEnrollmentUiState,
     hasMicPermission: Boolean,
@@ -93,12 +93,16 @@ fun VoiceIdShieldSheet(
     onDeleteProfile: () -> Unit,
     onClose: () -> Unit
 ) {
+    val palette = LocalPersonaPalette.current
+    val ElectricViolet = palette.primaryAccent
+    val LavenderGlow = palette.brightAccent
+    val NeonMagenta = palette.secondaryAccent
     var forceEnrollMode by remember(voiceProfile) { mutableStateOf(voiceProfile == null) }
     val showingEnrollment = forceEnrollMode || voiceProfile == null
 
-    val enrollmentPrompts = remember {
+    val enrollmentPrompts = remember(activePersona) {
         listOf(
-            "\"Arushi, meri awaaz pehchano — ab se sirf meri hi baat sunna.\"",
+            "\"${activePersona.displayName}, meri awaaz pehchano — ab se sirf meri hi baat sunna.\"",
             "\"Mera naam yaad rakhna aur WhatsApp par mere commands maanna.\"",
             "\"Aas paas log bole toh ignore karna, sirf meri awaaz confirm karke reply dena.\""
         )
@@ -207,7 +211,10 @@ fun VoiceIdShieldSheet(
                     )
                     Button(
                         onClick = onRequestMicPermission,
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ElectricViolet,
+                            contentColor = palette.buttonContentOnAccent
+                        ),
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(stringResource(R.string.grant_mic_permission))
@@ -315,7 +322,8 @@ fun VoiceIdShieldSheet(
                         onClick = onRecordSample,
                         enabled = !enrollmentState.isRecordingStep,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (enrollmentState.isRecordingStep) EmeraldOnline else ElectricViolet
+                            containerColor = if (enrollmentState.isRecordingStep) EmeraldOnline else ElectricViolet,
+                            contentColor = if (enrollmentState.isRecordingStep) ObsidianDeep else palette.buttonContentOnAccent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -551,7 +559,8 @@ fun VoiceIdShieldSheet(
                     Button(
                         onClick = onToggleTestVoice,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (enrollmentState.isTestingVoice) CrimsonError else ElectricViolet
+                            containerColor = if (enrollmentState.isTestingVoice) CrimsonError else ElectricViolet,
+                            contentColor = if (enrollmentState.isTestingVoice) TextPrimary else palette.buttonContentOnAccent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()

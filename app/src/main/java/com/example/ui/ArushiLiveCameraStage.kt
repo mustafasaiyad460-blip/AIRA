@@ -54,7 +54,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.NeonMagenta
+import com.example.ui.theme.LocalPersonaPalette
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.TextPrimary
@@ -72,6 +72,7 @@ fun ArushiLiveCameraPreview(
     onCloseCamera: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalPersonaPalette.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnFrame by rememberUpdatedState(onFrameCaptured)
@@ -163,9 +164,9 @@ fun ArushiLiveCameraPreview(
     }
 
     Surface(
-        color = ObsidianDeep,
+        color = palette.backgroundDeep,
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.2.dp, NeonMagenta.copy(alpha = 0.65f)),
+        border = BorderStroke(1.2.dp, palette.primaryAccent.copy(alpha = 0.72f)),
         modifier = modifier
     ) {
         Box(modifier = Modifier.fillMaxSize()) {

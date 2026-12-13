@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.example.data.AssistantPersona
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -24,6 +25,7 @@ class ArushiMemoryRepository(context: Context) {
     private var activeArushiMessageId: Long? = null
     private var lastUserSnippet: String = ""
     private var lastArushiSnippet: String = ""
+    private var lastPersonaLabel: String = "Yhwach"
 
     val recentMessagesFlow: Flow<List<ConversationMessageEntity>> =
         dao.observeRecentMessages(150).map { it.reversed() }
@@ -75,7 +77,11 @@ class ArushiMemoryRepository(context: Context) {
         }
     }
 
-    fun recordArushiResponse(fullText: String, emotionName: String) {
+    fun recordArushiResponse(
+        fullText: String,
+        emotionName: String,
+        persona: AssistantPersona = AssistantPersona.YHWACH
+    ) {
         val cleaned = fullText.trim()
         if (cleaned.isEmpty()) return
 
@@ -83,7 +89,8 @@ class ArushiMemoryRepository(context: Context) {
             writeMutex.withLock {
                 val now = System.currentTimeMillis()
                 lastArushiSnippet = cleaned
-                // Once Arushi responds, the previous user utterance is finalized
+                lastPersonaLabel = persona.displayName
+                // Once the assistant responds, the previous user utterance is finalized
                 activeUserMessageId = null
 
                 val existingId = activeArushiMessageId
@@ -93,7 +100,7 @@ class ArushiMemoryRepository(context: Context) {
                     activeArushiMessageId = dao.insertMessage(
                         ConversationMessageEntity(
                             sessionId = activeSessionId,
-                            role = "arushi",
+                            role = persona.id,
                             text = cleaned,
                             emotion = emotionName,
                             timestamp = now
@@ -231,6 +238,7 @@ class ArushiMemoryRepository(context: Context) {
                 val speaker = when (msg.role) {
                     "user" -> "User"
                     "arushi" -> "Arushi"
+                    "yhwach" -> "Yhwach"
                     "attachment" -> "Shared File"
                     "action" -> "Action"
                     else -> msg.role
@@ -243,7 +251,7 @@ class ArushiMemoryRepository(context: Context) {
             "\nMEMORY CONTINUITY INSTRUCTIONS:\n" +
                 "- You ALREADY remember all facts, the user's name, tasks, and the conversation above across app restarts.\n" +
                 "- If the user reconnects after closing or leaving the app and asks 'hum kahan the?', 'maine kya kaha tha?', 'mera naam kya hai?', or continues an earlier topic, continue seamlessly from where you left off.\n" +
-                "- Whenever the user tells you their name, city, job, preferences, plans, or says 'remember this' / 'yaad rakhna', call saveMemory(key, category, value) immediately.\n"
+                "- Whenever the user tells you their name, city, job, preferences, plans, tasks, or says 'remember this' / 'yaad rakhna', call saveMemory(key, category, value) immediately.\n"
         )
         return sb.toString()
     }
@@ -256,7 +264,7 @@ class ArushiMemoryRepository(context: Context) {
             }
             if (lastArushiSnippet.isNotBlank()) {
                 if (isNotEmpty()) append(" | ")
-                append("Arushi replied: \"").append(lastArushiSnippet.take(180)).append("\"")
+                append("$lastPersonaLabel replied: \"").append(lastArushiSnippet.take(180)).append("\"")
             }
         }
         dao.upsertFact(

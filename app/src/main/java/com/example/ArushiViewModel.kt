@@ -21,6 +21,7 @@ import com.example.audio.VoiceLockStrictness
 import com.example.audio.VoiceProfile
 import com.example.audio.VoiceprintEngine
 import com.example.data.ApiKeyRepository
+import com.example.data.AssistantPersona
 import com.example.data.VoiceProfileRepository
 import com.example.data.memory.ArushiMemoryRepository
 import com.example.data.memory.ConversationMessageEntity
@@ -97,12 +98,14 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         logger = logger
     )
 
+    val activePersona: StateFlow<AssistantPersona> = liveManager.activePersona
     val assistantState: StateFlow<AssistantState> = liveManager.assistantState
     val emotion: StateFlow<com.example.ui.ArushiEmotion> = liveManager.emotion
     val errorMessage: StateFlow<String?> = liveManager.errorMessage
     val transcript: StateFlow<LiveTranscriptSnapshot> = liveManager.transcript
     val lastAction: StateFlow<DeviceActionResult?> = liveManager.lastAction
     val voiceGateState: StateFlow<VoiceGateSnapshot> = liveManager.voiceGateState
+    val isSendingText: StateFlow<Boolean> = liveManager.isSendingText
     val micLevel: StateFlow<Float> = audioEngine.micLevel
     val speakerLevel: StateFlow<Float> = audioEngine.speakerLevel
     val pipelineLogs: StateFlow<List<PipelineLogEntry>> = logger.logs
@@ -151,6 +154,20 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val _savedApiKey = MutableStateFlow("")
     val savedApiKey: StateFlow<String> = _savedApiKey.asStateFlow()
 
+    val savedElevenLabsApiKey: StateFlow<String> =
+        apiKeyRepository.elevenLabsApiKeyFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ""
+        )
+
+    val savedElevenLabsVoiceId: StateFlow<String> =
+        apiKeyRepository.elevenLabsVoiceIdFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ApiKeyRepository.DEFAULT_ELEVENLABS_VOICE_ID
+        )
+
     private val _isApiKeyLoaded = MutableStateFlow(false)
     val isApiKeyLoaded: StateFlow<Boolean> = _isApiKeyLoaded.asStateFlow()
 
@@ -178,6 +195,11 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             voiceProfileRepository.voiceProfileFlow.collect { profile ->
                 liveManager.updateActiveVoiceProfile(profile)
+            }
+        }
+        viewModelScope.launch {
+            apiKeyRepository.personaFlow.collect { savedPersona ->
+                liveManager.setInitialPersona(savedPersona)
             }
         }
         viewModelScope.launch {
@@ -211,6 +233,13 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun selectPersona(persona: AssistantPersona) {
+        viewModelScope.launch {
+            apiKeyRepository.savePersona(persona)
+        }
+        liveManager.switchPersona(persona)
+    }
+
     fun openApiKeyDialog() {
         _showApiKeyDialog.value = true
     }
@@ -234,6 +263,28 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun saveElevenLabsConfig(rawKey: String, rawVoiceId: String = ApiKeyRepository.DEFAULT_ELEVENLABS_VOICE_ID) {
+        viewModelScope.launch {
+            apiKeyRepository.saveElevenLabsConfig(rawKey, rawVoiceId)
+            val resolvedVoice = rawVoiceId.trim().ifEmpty { ApiKeyRepository.DEFAULT_ELEVENLABS_VOICE_ID }
+            logger.log(
+                "ELEVENLABS",
+                if (rawKey.trim().isNotEmpty()) {
+                    "Saved ElevenLabs key & voiceId=$resolvedVoice"
+                } else {
+                    "Updated ElevenLabs voiceId=$resolvedVoice"
+                }
+            )
+        }
+    }
+
+    fun clearElevenLabsApiKey() {
+        viewModelScope.launch {
+            apiKeyRepository.clearElevenLabsApiKey()
+            logger.log("ELEVENLABS", "Cleared saved ElevenLabs API key")
+        }
+    }
+
     fun clearApiKey() {
         viewModelScope.launch {
             liveManager.stopSession()
@@ -241,6 +292,33 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             _savedApiKey.value = ""
             liveManager.clearError()
             logger.log("API_KEY", "Cleared saved Gemini API key")
+        }
+    }
+
+    fun sendTextMessage(rawText: String) {
+        val cleaned = rawText.trim()
+        val attachment = _currentAttachment.value
+        if (cleaned.isEmpty() && attachment == null) return
+        if (_savedApiKey.value.isBlank() && !hasFirebaseConfig) {
+            _showApiKeyDialog.value = true
+            return
+        }
+        viewModelScope.launch {
+            _currentAttachment.value = null
+            liveManager.sendTypedChatMessage(cleaned, attachment)
+        }
+    }
+
+    fun addTaskItem(taskText: String) {
+        val cleaned = taskText.trim()
+        if (cleaned.isEmpty()) return
+        viewModelScope.launch {
+            memoryRepository.saveMemoryFact(
+                keyRaw = "task_${System.currentTimeMillis()}",
+                categoryRaw = "task",
+                valueRaw = cleaned
+            )
+            logger.log("TASKS", "Saved task: $cleaned")
         }
     }
 
@@ -258,13 +336,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                 val state = assistantState.value
                 if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
                     liveManager.showAttachmentToArushi(attachment)
-                } else {
-                    pendingAttachmentToSend = attachment
-                    if (_savedApiKey.value.isBlank() && !hasFirebaseConfig) {
-                        _showApiKeyDialog.value = true
-                    } else if (_hasMicPermission.value) {
-                        liveManager.startSession()
-                    }
                 }
             } catch (e: Exception) {
                 logger.log("MEDIA", "Failed reading uploaded file", isError = true, throwable = e)
@@ -277,13 +348,16 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     fun explainCurrentAttachment() {
         val attachment = _currentAttachment.value ?: return
         val state = assistantState.value
-        if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
                 liveManager.showAttachmentToArushi(attachment)
+            } else {
+                _currentAttachment.value = null
+                liveManager.sendTypedChatMessage(
+                    text = "Analyze and explain everything inside '${attachment.displayName}'.",
+                    attachment = attachment
+                )
             }
-        } else {
-            pendingAttachmentToSend = attachment
-            startVoiceSession()
         }
     }
 

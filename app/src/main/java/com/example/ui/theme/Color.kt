@@ -2,21 +2,28 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val ObsidianDeep = Color(0xFF070412)
-val ObsidianSurface = Color(0xFF110A24)
-val ObsidianCard = Color(0xFF1A1036)
-val ObsidianCardBorder = Color(0xFF33215E)
+// Sovereign Obsidian & Molten Gold Palette (Yhwach — The Almighty AI Assistant)
+val ObsidianDeep = Color(0xFF060508)
+val ObsidianSurface = Color(0xFF0D0A10)
+val ObsidianCard = Color(0xFF130F16)
+val ObsidianCardBorder = Color(0xFF5C441B)
 
-val ElectricViolet = Color(0xFF9D4EDD)
-val NeonViolet = Color(0xFF7B2CBF)
-val LavenderGlow = Color(0xFFD0A9FF)
-val NeonMagenta = Color(0xFFEC4899)
-val RoseGlow = Color(0xFFF9A8D4)
+val AlmightyGold = Color(0xFFF2BC4B)
+val AlmightyGoldBright = Color(0xFFFFE599)
+val AlmightyGoldDim = Color(0xFF9C7225)
+val AlmightyCrimson = Color(0xFF6B0F1A)
 
-val EmeraldOnline = Color(0xFF10B981)
+// Theme-aligned accent tokens mapped to the Obsidian & Gold design system
+val ElectricViolet = AlmightyGold
+val NeonViolet = Color(0xFFB88121)
+val LavenderGlow = AlmightyGoldBright
+val NeonMagenta = Color(0xFFE5A435)
+val RoseGlow = Color(0xFFFDE68A)
+
+val EmeraldOnline = Color(0xFF22C55E)
 val AmberConnecting = Color(0xFFF59E0B)
 val CrimsonError = Color(0xFFEF4444)
 
-val TextPrimary = Color(0xFFF5F3FF)
-val TextSecondary = Color(0xFFB7AED6)
-val TextMuted = Color(0xFF7D739E)
+val TextPrimary = Color(0xFFFAF4E6)
+val TextSecondary = Color(0xFFCBBBA0)
+val TextMuted = Color(0xFF8C7B60)
