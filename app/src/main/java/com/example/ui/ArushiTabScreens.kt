@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FaceRetouchingNatural
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
@@ -72,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.audio.VoiceProfile
 import com.example.data.ApiKeyRepository
+import com.example.data.AvatarCatalog
+import com.example.data.CompanionCustomizationPrefs
 import com.example.data.memory.ConversationMessageEntity
 import com.example.data.memory.MemoryFactEntity
 import com.example.live.AssistantState
@@ -519,6 +522,7 @@ fun ArushiCompanionTabView(
     emotion: ArushiEmotion,
     micLevel: Float,
     speakerLevel: Float,
+    customization: CompanionCustomizationPrefs,
     isCameraActive: Boolean,
     isFrontCamera: Boolean,
     voiceProfile: VoiceProfile?,
@@ -527,6 +531,7 @@ fun ArushiCompanionTabView(
     onCloseCamera: () -> Unit,
     onFrameCaptured: (ByteArray) -> Unit,
     onSelectEmotion: (ArushiEmotion) -> Unit,
+    onOpenAvatarStudio: () -> Unit,
     onOpenVoiceId: () -> Unit,
     onExecuteHint: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -568,6 +573,7 @@ fun ArushiCompanionTabView(
                             emotion = emotion,
                             micLevel = micLevel,
                             speakerLevel = speakerLevel,
+                            customization = customization,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -601,11 +607,11 @@ fun ArushiCompanionTabView(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isCameraActive) "Camera Active" else "Open Live Camera")
+                        Text(if (isCameraActive) "Camera Active" else "Live Camera")
                     }
 
                     Button(
-                        onClick = onOpenVoiceId,
+                        onClick = onOpenAvatarStudio,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ObsidianCard,
                             contentColor = LavenderGlow
@@ -614,16 +620,37 @@ fun ArushiCompanionTabView(
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
-                            .testTag("voice_id_button")
+                            .testTag("companion_avatar_studio_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.VerifiedUser,
+                            imageVector = Icons.Rounded.FaceRetouchingNatural,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (voiceProfile?.enabled == true) "Voice Shield ON" else "Voice ID")
+                        Text("Avatars & Voice")
                     }
+                }
+
+                Button(
+                    onClick = onOpenVoiceId,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ObsidianCard,
+                        contentColor = LavenderGlow
+                    ),
+                    border = BorderStroke(1.dp, ObsidianCardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("voice_id_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (voiceProfile?.enabled == true) "Voice Shield ON • Manage" else "Set Up Voice ID")
                 }
             }
         }
@@ -685,6 +712,7 @@ fun ArushiCompanionTabView(
 @Composable
 fun ArushiSettingsTabView(
     savedGeminiKey: String,
+    customization: CompanionCustomizationPrefs,
     voiceProfile: VoiceProfile?,
     hasMicPermission: Boolean,
     hasCameraPermission: Boolean,
@@ -694,6 +722,7 @@ fun ArushiSettingsTabView(
     isWhatsAppAutoSendEnabled: Boolean,
     isBackgroundRestricted: Boolean,
     onOpenApiConfig: () -> Unit,
+    onOpenAvatarStudio: () -> Unit,
     onOpenVoiceId: () -> Unit,
     onRequestMic: () -> Unit,
     onRequestCamera: () -> Unit,
@@ -706,6 +735,12 @@ fun ArushiSettingsTabView(
     onOpenLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeAvatarLabel = if (customization.selectedAvatarId == AvatarCatalog.CUSTOM_PHOTO_ID) {
+        "Your Custom Photo"
+    } else {
+        AvatarCatalog.findById(customization.selectedAvatarId).name
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -717,6 +752,15 @@ fun ArushiSettingsTabView(
             text = "Settings & Voice Engine",
             style = MaterialTheme.typography.titleMedium,
             color = LavenderGlow
+        )
+
+        SettingsActionCard(
+            icon = Icons.Rounded.FaceRetouchingNatural,
+            title = "Companion Avatar & Voice",
+            subtitle = "Avatar: $activeAvatarLabel • Voice: ${customization.selectedVoiceName}",
+            actionLabel = "Customize",
+            isHealthy = true,
+            onClick = onOpenAvatarStudio
         )
 
         SettingsActionCard(

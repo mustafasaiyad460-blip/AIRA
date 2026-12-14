@@ -347,6 +347,7 @@ fun ApiKeySetupDialog(
 @Composable
 fun PipelineDiagnosticsSheet(
     logs: List<PipelineLogEntry>,
+    lastLatencyMs: Long?,
     onTestSpeaker: () -> Unit,
     onClear: () -> Unit,
     onClose: () -> Unit
@@ -385,7 +386,27 @@ fun PipelineDiagnosticsSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Surface(
+            color = ObsidianCard,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, ObsidianCardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp)
+        ) {
+            Text(
+                text = if (lastLatencyMs != null) {
+                    "Last Turn Latency: ${lastLatencyMs}ms (${if (lastLatencyMs < 1100L) "Fast network & audio pipeline" else "Delayed by mobile network / Gemini round-trip"})"
+                } else {
+                    "Turn Latency: Speak or send a message to measure real-time network & Gemini round-trip time."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (lastLatencyMs != null && lastLatencyMs < 1100L) EmeraldOnline else TextSecondary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
 
         Surface(
             color = ObsidianDeep,

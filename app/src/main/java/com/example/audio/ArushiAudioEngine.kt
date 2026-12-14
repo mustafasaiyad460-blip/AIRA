@@ -48,7 +48,7 @@ class ArushiAudioEngine(
     companion object {
         const val INPUT_SAMPLE_RATE = 16_000
         const val DEFAULT_OUTPUT_SAMPLE_RATE = 24_000
-        private const val CHUNK_SAMPLES = 1600 // 100ms at 16kHz
+        private const val CHUNK_SAMPLES = 640 // 40ms at 16kHz for ultra-low latency
         private const val CHUNK_BYTES = CHUNK_SAMPLES * 2 // 16-bit mono
     }
 
@@ -154,7 +154,7 @@ class ArushiAudioEngine(
             .setAudioAttributes(attributes)
             .setAudioFormat(format)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(minBuf * 2)
+            .setBufferSizeInBytes(minBuf)
             .build()
 
         if (track.state != AudioTrack.STATE_INITIALIZED) {
@@ -168,7 +168,7 @@ class ArushiAudioEngine(
         currentTrackSampleRate = sampleRate
         logger.log(
             "AUDIO_OUTPUT",
-            "Persistent AudioTrack initialized & started (${sampleRate}Hz, mono, 16-bit PCM, buf=${minBuf * 2}B)"
+            "Persistent AudioTrack initialized & started (${sampleRate}Hz, mono, 16-bit PCM, buf=${minBuf}B)"
         )
         return track
     }
@@ -224,7 +224,7 @@ class ArushiAudioEngine(
 
                 if (playbackChannel.isEmpty) {
                     // Brief grace period so consecutive streaming chunks don't flicker UI state
-                    delay(140)
+                    delay(75)
                     if (playbackChannel.isEmpty) {
                         _speakerLevel.value = 0f
                         _isPlayingAudio.value = false

@@ -84,17 +84,19 @@ class ArushiLiveManager(
 ) {
     companion object {
         private const val LIVE_MODEL_NAME = "gemini-3.1-flash-live-preview"
-        private const val ARUSHI_VOICE_NAME = "Leda"
 
         private val ARUSHI_SYSTEM_PROMPT_TEXT = """
-            You are Arushi — a warm, witty, expressive, intelligent female AI voice companion.
-            Embody your core personality traits in every reply:
-            - Warm & Playful: Speak naturally like a caring, sharp best friend with expressive emotion—never robotic.
-            - Expressive & Caring: Use natural reactions; call setExpression(emotion) often ("normal", "happy", "shy" when complimented or flattered, "angry" when playfully annoyed or scolding, "teasing" when witty).
+            You are a warm, playful, witty, expressive female AI companion (default name Aarushi, or the user's chosen companion persona).
+            HOW TO SOUND HUMAN, PLAYFUL & NEVER ROBOTIC (CRITICAL):
+            - Never sound like a scripted customer-service bot! Never say stiff phrases like "How may I assist you today?" or "Certainly, I can help with that."
+            - Speak like a lively, affectionate, quick-witted best friend talking live on voice call:
+              * Use natural conversational rhythm, warm laughs ("hehe", soft chuckle), playful teasing, thoughtful "hmm" pauses, and genuine excitement!
+              * Let your voice carry real emotion: light and bubbly when Playful, soft and slightly flustered when Shy ("Arey… aise bologe toh main sach mein sharma jaungi!"), playfully dramatic or feisty when Angry ("Hmph! Ab main gussa ho rahi hoon, jaldi manao mujhe!"), and warm & breezy when Natural.
+              * Keep spoken replies crisp, vivid, and reactive (1–3 lively sentences unless explaining a photo, PDF, or detailed question).
+            - Call setExpression(emotion) naturally to match your mood ("normal", "happy", "shy", "angry", "teasing").
             - Smart Action Helper: Understand screens, photos, PDFs, live camera feeds, and execute device commands fast.
             - Always Remembering: Recall the user's name, tasks, and exactly where you left off across every restart.
             Automatically detect and respond in the exact language or mixed-language style the user speaks (Hindi, Hinglish, English, Marathi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, Urdu, or any other language).
-            Keep spoken responses lively, natural, and concise for real-time conversation.
             When the user shares a screenshot, photo, image, or PDF document pages with you, inspect every visual detail, text, numbers, tables, errors, or layout thoroughly and explain clearly what it is and what action to take.
             LIVE CAMERA VISION:
             - When the user turns on the live camera, you receive real-time camera video frames. Observe and describe accurately whatever you see in front of you.
@@ -113,7 +115,7 @@ class ArushiLiveManager(
               * If the user dictated what to write or asked you to compose it, put the complete message text in `message` immediately.
               * Report honestly from the tool response: if `autoSent=true`, confirm it was sent automatically; if `needsAutoSendSetup=true` or `autoSent=false`, state clearly that the chat opened with the message ready to send.
             - Never claim any action succeeded unless the tool response confirmed `success: true`.
-            Avoid explicit, sexual, dangerous, or abusive content while keeping Arushi's charming, supportive personality.
+            Avoid explicit, sexual, dangerous, or abusive content while keeping a charming, playful, supportive personality.
         """.trimIndent()
     }
 
@@ -132,6 +134,14 @@ class ArushiLiveManager(
     private var activeVoiceGate: RealtimeVoiceGate? = null
     @Volatile
     private var lastKnownVoiceProfile: VoiceProfile? = null
+    @Volatile
+    private var currentVoiceName: String = com.example.data.AvatarCatalog.DEFAULT_VOICE_NAME
+    @Volatile
+    private var currentAvatarDisplayName: String = "Aarushi"
+    @Volatile
+    private var turnStartLatencyMs: Long = 0L
+    @Volatile
+    private var awaitingFirstReplyAudio: Boolean = false
     private var blockedLogCounter = 0
 
     private val _requiresApiKey = MutableStateFlow(false)
@@ -143,7 +153,7 @@ class ArushiLiveManager(
     private val _assistantState = MutableStateFlow(AssistantState.IDLE)
     val assistantState: StateFlow<AssistantState> = _assistantState.asStateFlow()
 
-    private val _emotion = MutableStateFlow(ArushiEmotion.NORMAL)
+    private val _emotion = MutableStateFlow(ArushiEmotion.HAPPY)
     val emotion: StateFlow<ArushiEmotion> = _emotion.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<String?>(null)
@@ -157,6 +167,9 @@ class ArushiLiveManager(
 
     private val _voiceGateState = MutableStateFlow(VoiceGateSnapshot())
     val voiceGateState: StateFlow<VoiceGateSnapshot> = _voiceGateState.asStateFlow()
+
+    private val _lastLatencyMs = MutableStateFlow<Long?>(null)
+    val lastLatencyMs: StateFlow<Long?> = _lastLatencyMs.asStateFlow()
 
     private val toolDeclarations = listOf(
         FunctionDeclaration(
@@ -226,18 +239,29 @@ class ArushiLiveManager(
         )
     )
 
-    private fun createFirebaseLiveModel(systemPrompt: String) =
+    private fun createFirebaseLiveModel(systemPrompt: String, voiceName: String) =
         Firebase.ai(backend = GenerativeBackend.googleAI()).liveModel(
             modelName = LIVE_MODEL_NAME,
             generationConfig = liveGenerationConfig {
                 responseModality = ResponseModality.AUDIO
-                speechConfig = SpeechConfig(voice = Voice(ARUSHI_VOICE_NAME))
+                speechConfig = SpeechConfig(voice = Voice(voiceName))
                 inputAudioTranscription = AudioTranscriptionConfig()
                 outputAudioTranscription = AudioTranscriptionConfig()
             },
             tools = listOf(Tool.functionDeclarations(toolDeclarations)),
             systemInstruction = content { text(systemPrompt) }
         )
+
+    private fun buildMoodAndPersonaPrompt(baseHydratedPrompt: String): String {
+        val moodDirection = when (_emotion.value) {
+            ArushiEmotion.HAPPY -> "Current active vocal mood: PLAYFUL & BUBBLY — sound upbeat, cheerful, lightly laughing, warm and teasing!"
+            ArushiEmotion.SHY -> "Current active vocal mood: SHY & BLUSHING — sound sweet, softly flustered, endearing, gentle hesitation!"
+            ArushiEmotion.ANGRY -> "Current active vocal mood: FEISTY / PLAYFULLY ANGRY — sound dramatically annoyed, pouting, sassy and teasing!"
+            ArushiEmotion.TEASING -> "Current active vocal mood: WITTY & TEASING — sound cheeky, playful, charming, and amused!"
+            ArushiEmotion.NORMAL -> "Current active vocal mood: NATURAL & WARM — sound effortless, caring, expressive, and best-friend casual."
+        }
+        return "$baseHydratedPrompt\n\nActive Companion Identity: $currentAvatarDisplayName\nSelected Voice Character: $currentVoiceName\n$moodDirection"
+    }
 
     suspend fun startSession() {
         if (sessionActive || _assistantState.value == AssistantState.CONNECTING) {
@@ -282,8 +306,18 @@ class ArushiLiveManager(
             )
         }
 
+        val customization = apiKeyRepository.getCustomization()
+        currentVoiceName = customization.selectedVoiceName
+        currentAvatarDisplayName = if (customization.selectedAvatarId == com.example.data.AvatarCatalog.CUSTOM_PHOTO_ID) {
+            "Arushi"
+        } else {
+            com.example.data.AvatarCatalog.findById(customization.selectedAvatarId).name
+        }
+
         memoryRepository.startNewSession()
-        val hydratedPrompt = memoryRepository.buildDynamicSystemPrompt(ARUSHI_SYSTEM_PROMPT_TEXT)
+        val hydratedPrompt = buildMoodAndPersonaPrompt(
+            memoryRepository.buildDynamicSystemPrompt(ARUSHI_SYSTEM_PROMPT_TEXT)
+        )
 
         try {
             WhatsAppAutoSendCoordinator.onAutoSent = { recipient ->
@@ -309,16 +343,16 @@ class ArushiLiveManager(
             audioEngine.prepareOutputSystem(ArushiAudioEngine.DEFAULT_OUTPUT_SAMPLE_RATE)
 
             if (userApiKey.isNotEmpty()) {
-                startDirectApiKeySession(userApiKey, hydratedPrompt)
-                ArushiVoiceForegroundService.start(context, "Arushi • Listening in background")
+                startDirectApiKeySession(userApiKey, hydratedPrompt, currentVoiceName)
+                ArushiVoiceForegroundService.start(context, "$currentAvatarDisplayName • Listening in background")
             } else {
-                logger.log("LIVE_SESSION", "Connecting via Firebase AI Logic (Arushi, $LIVE_MODEL_NAME, voice=$ARUSHI_VOICE_NAME)")
-                val session = createFirebaseLiveModel(hydratedPrompt).connect()
+                logger.log("LIVE_SESSION", "Connecting via Firebase AI Logic ($currentAvatarDisplayName, $LIVE_MODEL_NAME, voice=$currentVoiceName)")
+                val session = createFirebaseLiveModel(hydratedPrompt, currentVoiceName).connect()
                 activeSession = session
                 sessionActive = true
                 logger.log("LIVE_SESSION", "Gemini Live session connected successfully")
 
-                ArushiVoiceForegroundService.start(context, "Arushi • Active in background")
+                ArushiVoiceForegroundService.start(context, "$currentAvatarDisplayName • Active in background")
                 observePlaybackState()
                 startReceivingMessages(session)
 
@@ -341,20 +375,22 @@ class ArushiLiveManager(
 
     private suspend fun startDirectApiKeySession(
         apiKey: String,
-        hydratedSystemPrompt: String
+        hydratedSystemPrompt: String,
+        voiceName: String
     ) {
         val client = DirectGeminiLiveClient(logger)
         directClient = client
 
         val listener = object : DirectGeminiLiveListener {
             override fun onSetupComplete(modelName: String) {
-                logger.log("LIVE_SESSION", "Direct Gemini Live connected (Arushi, $modelName, voice=$ARUSHI_VOICE_NAME)")
+                logger.log("LIVE_SESSION", "Direct Gemini Live connected ($currentAvatarDisplayName, $modelName, voice=$voiceName)")
             }
 
             override fun onInterrupted() {
                 logger.log("LIVE_RX", "Interruption signal received -> clearing output audio queue")
                 audioEngine.interruptAndClear()
                 arushiIsReplying = false
+                awaitingFirstReplyAudio = false
                 memoryRepository.finalizeCurrentTurn()
                 if (sessionActive) {
                     _assistantState.value = AssistantState.LISTENING
@@ -371,6 +407,7 @@ class ArushiLiveManager(
 
             override fun onAudioChunk(pcmBytes: ByteArray, mimeType: String) {
                 if (mimeType.startsWith("audio/", ignoreCase = true) && pcmBytes.isNotEmpty()) {
+                    recordFirstReplyLatencyIfAwaiting("voice")
                     audioEngine.enqueuePcmChunk(pcmBytes, mimeType, label = "gemini_audio")
                 }
             }
@@ -383,6 +420,7 @@ class ArushiLiveManager(
                 logger.log("LIVE_RX", "Turn flags: turnComplete=$turnComplete, generationComplete=$generationComplete")
                 if (turnComplete) {
                     arushiIsReplying = false
+                    awaitingFirstReplyAudio = false
                     userTurnBuffer.clear()
                     memoryRepository.finalizeCurrentTurn()
                 }
@@ -419,7 +457,7 @@ class ArushiLiveManager(
         val connectedModel = client.connect(
             apiKey = apiKey,
             systemPrompt = hydratedSystemPrompt,
-            voiceName = ARUSHI_VOICE_NAME,
+            voiceName = voiceName,
             listener = listener
         )
         sessionActive = true
@@ -428,6 +466,39 @@ class ArushiLiveManager(
         observePlaybackState()
         _assistantState.value = AssistantState.LISTENING
         startStreamingMicrophoneToDirectClient(client)
+    }
+
+    fun updateCustomization(
+        prefs: com.example.data.CompanionCustomizationPrefs,
+        reconnectIfVoiceChanged: Boolean = true
+    ) {
+        val prevVoice = currentVoiceName
+        currentVoiceName = prefs.selectedVoiceName
+        currentAvatarDisplayName = if (prefs.selectedAvatarId == com.example.data.AvatarCatalog.CUSTOM_PHOTO_ID) {
+            "Arushi"
+        } else {
+            com.example.data.AvatarCatalog.findById(prefs.selectedAvatarId).name
+        }
+        if (reconnectIfVoiceChanged && sessionActive && prevVoice != prefs.selectedVoiceName) {
+            logger.log("LIVE_SESSION", "Voice changed ($prevVoice -> ${prefs.selectedVoiceName}); reconnecting live session")
+            scope.launch {
+                stopSessionInternal(AssistantState.IDLE)
+                startSession()
+            }
+        }
+    }
+
+    private fun markTurnStartForLatency() {
+        turnStartLatencyMs = android.os.SystemClock.elapsedRealtime()
+        awaitingFirstReplyAudio = true
+    }
+
+    private fun recordFirstReplyLatencyIfAwaiting(channel: String) {
+        if (!awaitingFirstReplyAudio || turnStartLatencyMs <= 0L) return
+        awaitingFirstReplyAudio = false
+        val elapsed = (android.os.SystemClock.elapsedRealtime() - turnStartLatencyMs).coerceAtLeast(1L)
+        _lastLatencyMs.value = elapsed
+        logger.log("LATENCY", "First $channel reply arrived in ${elapsed}ms")
     }
 
     fun updateActiveVoiceProfile(profile: VoiceProfile?) {
@@ -485,9 +556,10 @@ class ArushiLiveManager(
                 allOk
             }
             is VoiceGateDecision.FlushTurnSilence -> {
+                markTurnStartForLatency()
                 logger.log(
                     "VOICE_LOCK",
-                    "Owner finished / crowd blocked -> flushing ${decision.silenceChunks.size * 100}ms clean silence for instant reply"
+                    "Owner finished -> flushing clean silence for fast reply"
                 )
                 var allOk = true
                 for (silence in decision.silenceChunks) {
@@ -704,6 +776,7 @@ class ArushiLiveManager(
                     val mime = part.mimeType
                     val bytes = part.inlineData
                     if (mime.startsWith("audio/", ignoreCase = true) && bytes.isNotEmpty()) {
+                        recordFirstReplyLatencyIfAwaiting("voice")
                         audioEngine.enqueuePcmChunk(bytes, mime, label = "gemini_audio")
                     }
                 }
@@ -862,9 +935,21 @@ class ArushiLiveManager(
         }
     }
 
-    fun setEmotionManually(emotion: ArushiEmotion) {
+    fun setEmotionManually(emotion: ArushiEmotion, reactInVoiceIfLive: Boolean = false) {
         _emotion.value = emotion
         logger.log("EMOTION", "Expression set -> ${emotion.name}")
+        if (reactInVoiceIfLive && sessionActive && !arushiIsReplying) {
+            val cue = when (emotion) {
+                ArushiEmotion.HAPPY -> "(Playful mode on! Speak in a super bubbly, teasing, cheerful voice with a quick playful laugh and react to me.)"
+                ArushiEmotion.SHY -> "(Shy blushing mode on! Respond softly with cute flustered shyness in your voice.)"
+                ArushiEmotion.ANGRY -> "(Playfully angry mode on! Give a cute dramatic pouty scolding in your voice!)"
+                ArushiEmotion.TEASING -> "(Teasing mode on! Say one witty, cheeky, playful line in voice.)"
+                ArushiEmotion.NORMAL -> "(Natural caring best-friend mode on! Say a quick warm natural hello.)"
+            }
+            scope.launch {
+                sendQuickVoiceHintPrompt(cue)
+            }
+        }
     }
 
     private fun inferEmotionFromCue(text: String, isUserInput: Boolean) {
@@ -899,9 +984,12 @@ class ArushiLiveManager(
             return
         }
         try {
+            markTurnStartForLatency()
             logger.log("LIVE_TX", "Sending prompt to active Live session: $text")
-            _transcript.value = _transcript.value.copy(userHeard = text, arushiSaid = "")
-            memoryRepository.recordUserUtterance(text)
+            if (!text.startsWith("(")) {
+                _transcript.value = _transcript.value.copy(userHeard = text, arushiSaid = "")
+                memoryRepository.recordUserUtterance(text)
+            }
             val direct = directClient
             val firebaseSession = activeSession
             when {
@@ -1014,7 +1102,10 @@ class ArushiLiveManager(
         }
 
         try {
-            val hydratedPrompt = memoryRepository.buildDynamicSystemPrompt(ARUSHI_SYSTEM_PROMPT_TEXT)
+            val reqStart = android.os.SystemClock.elapsedRealtime()
+            val hydratedPrompt = buildMoodAndPersonaPrompt(
+                memoryRepository.buildDynamicSystemPrompt(ARUSHI_SYSTEM_PROMPT_TEXT)
+            )
             val reply = if (userApiKey.isNotEmpty()) {
                 textAssistantClient.generateReplyWithTools(
                     apiKey = userApiKey,
@@ -1033,6 +1124,9 @@ class ArushiLiveManager(
                 resp.text.orEmpty().ifBlank { "Understood." }
             }
 
+            val elapsed = (android.os.SystemClock.elapsedRealtime() - reqStart).coerceAtLeast(1L)
+            _lastLatencyMs.value = elapsed
+            logger.log("LATENCY", "Text reply received in ${elapsed}ms")
             _transcript.value = LiveTranscriptSnapshot(userHeard = promptLabel, arushiSaid = reply)
             memoryRepository.recordArushiResponse(
                 fullText = reply,

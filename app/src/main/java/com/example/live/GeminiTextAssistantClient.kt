@@ -88,6 +88,12 @@ class GeminiTextAssistantClient(
                     })
                 })
                 put("contents", JsonArray(conversationContents))
+                put("generationConfig", buildJsonObject {
+                    put("temperature", JsonPrimitive(0.95))
+                    put("thinkingConfig", buildJsonObject {
+                        put("thinkingBudget", JsonPrimitive(0))
+                    })
+                })
                 put("tools", buildJsonArray {
                     add(buildJsonObject {
                         put("function_declarations", buildToolDeclarationsJson())

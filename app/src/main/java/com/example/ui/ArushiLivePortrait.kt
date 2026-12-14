@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.graphics.BitmapFactory
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -34,7 +36,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -42,6 +46,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AvatarCatalog
+import com.example.data.CompanionCustomizationPrefs
+import com.example.data.FaceLandmarks
 import com.example.live.AssistantState
 import com.example.ui.theme.AmberConnecting
 import com.example.ui.theme.CrimsonError
@@ -51,19 +58,26 @@ import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.RoseGlow
 import com.example.ui.theme.ShyRose
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 enum class ArushiEmotion(val label: String) {
     NORMAL("Natural"),
     HAPPY("Playful"),
     SHY("Shy & Blushing"),
-    ANGRY("Annoyed / Angry"),
+    ANGRY("Feisty / Angry"),
     TEASING("Teasing")
 }
 
-private enum class ArushiPortraitAsset {
+private enum class ArushiPortraitPose {
     NORMAL,
     SHY,
     ANGRY
@@ -72,118 +86,158 @@ private enum class ArushiPortraitAsset {
 private const val ARUSHI_FACE_SHADER_SRC = """
     uniform shader content;
     uniform float2 iResolution;
+    uniform float2 uImgSize;
+    uniform float2 uLeftEye;
+    uniform float2 uRightEye;
+    uniform float2 uMouthCenter;
+    uniform float2 uLeftCheek;
+    uniform float2 uRightCheek;
+    uniform float uMouthHalfW;
+    uniform float uTiltRad;
     uniform float uMouthOpen;
     uniform float uLipRound;
     uniform float uBlink;
     uniform float uBlush;
     uniform float uAngry;
+    uniform float uEnableFaceAnim;
 
     half4 main(float2 fragCoord) {
-        float2 uv = fragCoord / max(iResolution, float2(1.0));
-        float aspect = iResolution.x / max(iResolution.y, 1.0);
+        float2 boxSize = max(iResolution, float2(1.0));
+        float2 imgSize = max(uImgSize, float2(1.0));
+        float imgAspect = imgSize.x / imgSize.y;
 
-        float2 mouthCenter = float2(0.440, 0.427);
-        float theta = -0.27;
-        float c = cos(theta);
-        float s = sin(theta);
+        // Exact ContentScale.Crop + Alignment.TopCenter mapping between Box pixels and [0..1] Image UV
+        float cropScale = max(boxSize.x / imgSize.x, boxSize.y / imgSize.y);
+        float2 dispSize = imgSize * cropScale;
+        float2 cropOffset = float2((boxSize.x - dispSize.x) * 0.5, 0.0);
 
-        float2 rel = uv - mouthCenter;
-        rel.x *= aspect;
-        float2 mLocal = float2(rel.x * c + rel.y * s, -rel.x * s + rel.y * c);
+        float2 imgUv = (fragCoord - cropOffset) / dispSize;
+        float2 sampleImgUv = imgUv;
 
-        float2 sampleUv = uv;
-        float cavityShadow = 0.0;
-        float teethHighlight = 0.0;
+        float c = cos(uTiltRad);
+        float s = sin(uTiltRad);
 
-        float rx = 0.056 - (uLipRound * 0.012);
-        float ry = 0.044 + (uMouthOpen * 0.020);
-        float2 normM = float2(mLocal.x / rx, mLocal.y / ry);
-        float distM2 = dot(normM, normM);
+        float cavityAlpha = 0.0;
+        float teethFactor = 0.0;
+        float lidCover = 0.0;
+        float lashLine = 0.0;
+        half3 sampledLidSkin = half3(0.76, 0.60, 0.56);
 
-        if (distM2 < 1.0 && uMouthOpen > 0.005) {
-            float falloff = smoothstep(1.0, 0.05, sqrt(distM2));
-            float horizCurve = smoothstep(1.0, 0.0, abs(mLocal.x) / 0.048);
+        if (uEnableFaceAnim > 0.5) {
+            // 1. Anatomical Lip-Seam Parting (zero misaligned dot, zero nose distortion)
+            float2 relM = imgUv - uMouthCenter;
+            relM.x *= imgAspect;
+            float2 mLoc = float2(relM.x * c + relM.y * s, -relM.x * s + relM.y * c);
 
-            float lowerDrop = uMouthOpen * 0.019 * falloff * horizCurve;
-            float upperLift = uMouthOpen * 0.006 * falloff * horizCurve;
+            float jawRx = uMouthHalfW * (1.38 - uLipRound * 0.14);
+            float jawRy = uMouthHalfW * 0.86;
+            float2 normM = float2(mLoc.x / max(jawRx, 0.01), mLoc.y / max(jawRy, 0.01));
+            float distM2 = dot(normM, normM);
 
-            float dyDisp = 0.0;
-            if (mLocal.y >= 0.0) {
-                dyDisp = -lowerDrop * smoothstep(0.0, 0.012, mLocal.y + 0.003);
-            } else {
-                dyDisp = upperLift * smoothstep(0.0, 0.010, -mLocal.y + 0.002);
-            }
+            if (distM2 < 1.0 && uMouthOpen > 0.01) {
+                float dNorm = sqrt(distM2);
+                float falloff = smoothstep(1.0, 0.08, dNorm);
+                float horizSpan = clamp(1.0 - (mLoc.x / max(uMouthHalfW * 1.15, 0.01)) * (mLoc.x / max(uMouthHalfW * 1.15, 0.01)), 0.0, 1.0);
+                float horizCurve = pow(horizSpan, 0.72);
 
-            float dxDisp = -mLocal.x * (uLipRound * 0.10 * falloff * uMouthOpen);
-            float2 worldDisp = float2(dxDisp * c - dyDisp * s, dxDisp * s + dyDisp * c);
-            worldDisp.x /= aspect;
-            sampleUv += worldDisp;
+                // Lower lip drops cleanly when speaking; upper edge shifts minimally so nose stays locked
+                float lowerShift = uMouthOpen * uMouthHalfW * 0.34 * falloff * horizCurve;
+                float upperShift = uMouthOpen * uMouthHalfW * 0.07 * falloff * horizCurve;
 
-            float halfGap = uMouthOpen * 0.0115 * horizCurve;
-            float absY = abs(mLocal.y - uMouthOpen * 0.002);
-            if (halfGap > 0.0012 && abs(mLocal.x) < 0.036) {
-                float gapEdge = smoothstep(halfGap, halfGap * 0.25, absY);
-                float cornerFade = smoothstep(0.036, 0.016, abs(mLocal.x));
-                cavityShadow = gapEdge * cornerFade * smoothstep(0.03, 0.22, uMouthOpen);
+                float dyDisp = 0.0;
+                if (mLoc.y >= 0.0) {
+                    dyDisp = -lowerShift * smoothstep(-0.002, uMouthHalfW * 0.25, mLoc.y);
+                } else {
+                    dyDisp = upperShift * smoothstep(-0.001, uMouthHalfW * 0.22, -mLoc.y);
+                }
+                float dxDisp = -mLoc.x * (uLipRound * 0.08 * falloff * uMouthOpen);
 
-                float teethBand = smoothstep(0.004, 0.0, abs(mLocal.y + halfGap * 0.35));
-                teethHighlight = teethBand * cornerFade * smoothstep(0.32, 0.78, uMouthOpen) * 0.32;
-            }
-        }
+                float2 worldDisp = float2(dxDisp * c - dyDisp * s, dxDisp * s + dyDisp * c);
+                worldDisp.x /= imgAspect;
+                sampleImgUv += worldDisp;
 
-        float2 leftEye = float2(0.344, 0.328);
-        float2 rightEye = float2(0.465, 0.294);
-        float eyeLidMix = 0.0;
-
-        if (uBlink > 0.01) {
-            for (int i = 0; i < 2; i++) {
-                float2 eCenter = (i == 0) ? leftEye : rightEye;
-                float2 eRel = uv - eCenter;
-                eRel.x *= aspect;
-                float2 eLoc = float2(eRel.x * c + eRel.y * s, -eRel.x * s + eRel.y * c);
-                float2 eNorm = float2(eLoc.x / 0.032, eLoc.y / (0.018 * (1.0 - 0.3 * uBlink)));
-                float eDist = dot(eNorm, eNorm);
-                if (eDist < 1.0) {
-                    float eFall = smoothstep(1.0, 0.2, sqrt(eDist));
-                    if (eLoc.y < 0.006) {
-                        float lidPull = -uBlink * 0.014 * eFall;
-                        float2 lidWorld = float2(-lidPull * s / aspect, lidPull * c);
-                        sampleUv += lidWorld;
+                // Almond-shaped inner lip slit tapered to 0 at corners
+                float slitSpan = uMouthHalfW * (0.94 - uLipRound * 0.12);
+                if (abs(mLoc.x) < slitSpan) {
+                    float cornerFactor = pow(clamp(1.0 - (mLoc.x / slitSpan) * (mLoc.x / slitSpan), 0.0, 1.0), 0.85);
+                    float halfGap = uMouthOpen * uMouthHalfW * 0.22 * cornerFactor;
+                    float shiftedY = mLoc.y - uMouthOpen * uMouthHalfW * 0.04;
+                    if (halfGap > 0.0012 && abs(shiftedY) < halfGap * 1.25) {
+                        cavityAlpha = smoothstep(halfGap * 1.15, halfGap * 0.30, abs(shiftedY)) * cornerFactor * smoothstep(0.05, 0.26, uMouthOpen);
+                        float teethBand = smoothstep(halfGap * 0.65, 0.0, abs(shiftedY + halfGap * 0.42));
+                        teethFactor = teethBand * smoothstep(0.28, 0.75, uMouthOpen) * 0.36;
                     }
-                    eyeLidMix = max(eyeLidMix, eFall * uBlink * 0.65);
+                }
+            }
+
+            // 2. Real-Skin-Sampled Eye Blinking (smooth descending eyelid + crisp lash curve)
+            if (uBlink > 0.015) {
+                float eyeRx = uMouthHalfW * 0.72;
+                float eyeRy = uMouthHalfW * 0.34;
+                for (int i = 0; i < 2; i++) {
+                    float2 eCenter = (i == 0) ? uLeftEye : uRightEye;
+                    float2 eRel = imgUv - eCenter;
+                    eRel.x *= imgAspect;
+                    float2 eLoc = float2(eRel.x * c + eRel.y * s, -eRel.x * s + eRel.y * c);
+                    float2 eNorm = float2(eLoc.x / max(eyeRx, 0.01), eLoc.y / max(eyeRy, 0.01));
+                    float eDist2 = dot(eNorm, eNorm);
+
+                    if (eDist2 < 1.05) {
+                        float eyeMask = smoothstep(1.02, 0.45, sqrt(eDist2));
+                        float lidBottomY = mix(-eyeRy * 1.05, eyeRy * 0.58, uBlink);
+
+                        if (eLoc.y < lidBottomY) {
+                            float insideLid = smoothstep(lidBottomY + eyeRy * 0.14, lidBottomY - eyeRy * 0.16, eLoc.y);
+                            lidCover = max(lidCover, eyeMask * insideLid * smoothstep(0.04, 0.28, uBlink));
+
+                            // Sample authentic upper eyelid skin tone just above this eye
+                            float2 upOff = float2(s * eyeRy * 1.45 / imgAspect, -c * eyeRy * 1.45);
+                            float2 skinCoord = (eCenter + upOff) * dispSize + cropOffset;
+                            sampledLidSkin = content.eval(clamp(skinCoord, float2(1.0), boxSize - float2(1.0))).rgb;
+                        }
+
+                        // Subtle crisp lash line along closing lid edge
+                        float lashDist = abs(eLoc.y - lidBottomY);
+                        float lashBand = smoothstep(eyeRy * 0.16, 0.0, lashDist) * smoothstep(1.0, 0.25, abs(eLoc.x) / eyeRx);
+                        lashLine = max(lashLine, lashBand * uBlink * 0.65);
+                    }
                 }
             }
         }
 
-        half4 baseColor = content.eval(sampleUv * iResolution);
+        float2 finalSampleCoord = clamp(sampleImgUv * dispSize + cropOffset, float2(0.5), boxSize - float2(0.5));
+        half4 baseColor = content.eval(finalSampleCoord);
 
-        if (cavityShadow > 0.001) {
-            half3 mouthDark = half3(0.11, 0.03, 0.05);
-            half3 teethCol = half3(0.84, 0.78, 0.79);
-            half3 interior = mix(mouthDark, teethCol, half(teethHighlight));
-            baseColor.rgb = mix(baseColor.rgb, interior, half(cavityShadow * 0.90));
+        if (cavityAlpha > 0.005) {
+            half3 warmShadow = mix(baseColor.rgb * half3(0.38, 0.24, 0.26), half3(0.18, 0.05, 0.08), 0.72);
+            half3 upperTeeth = half3(0.90, 0.84, 0.83);
+            half3 mouthInterior = mix(warmShadow, upperTeeth, half(teethFactor));
+            baseColor.rgb = mix(baseColor.rgb, mouthInterior, half(cavityAlpha * 0.82));
         }
 
-        if (eyeLidMix > 0.01) {
-            half3 lidTone = half3(0.68, 0.50, 0.50);
-            baseColor.rgb = mix(baseColor.rgb, lidTone, half(eyeLidMix * 0.55));
+        if (lidCover > 0.005) {
+            baseColor.rgb = mix(baseColor.rgb, sampledLidSkin * half3(0.96, 0.94, 0.94), half(lidCover * 0.94));
         }
 
-        if (uBlush > 0.01) {
-            float2 lCheek = float2(0.325, 0.390);
-            float2 rCheek = float2(0.505, 0.348);
-            float dL = length((uv - lCheek) * float2(aspect, 1.0));
-            float dR = length((uv - rCheek) * float2(aspect, 1.0));
-            float blushField = smoothstep(0.085, 0.01, dL) + smoothstep(0.085, 0.01, dR);
+        if (lashLine > 0.005) {
+            half3 lashDark = baseColor.rgb * half3(0.32, 0.25, 0.26);
+            baseColor.rgb = mix(baseColor.rgb, lashDark, half(lashLine));
+        }
+
+        if (uBlush > 0.01 && uEnableFaceAnim > 0.5) {
+            float dL = length((imgUv - uLeftCheek) * float2(imgAspect, 1.0));
+            float dR = length((imgUv - uRightCheek) * float2(imgAspect, 1.0));
+            float blushR = uMouthHalfW * 1.95;
+            float blushField = smoothstep(blushR, blushR * 0.12, dL) + smoothstep(blushR, blushR * 0.12, dR);
             blushField = clamp(blushField, 0.0, 1.0);
-            half3 roseTint = half3(0.95, 0.42, 0.52);
-            baseColor.rgb = mix(baseColor.rgb, max(baseColor.rgb, roseTint) * half3(1.0, 0.86, 0.88), half(blushField * uBlush * 0.28));
+            half3 roseTint = half3(0.96, 0.42, 0.54);
+            baseColor.rgb = mix(baseColor.rgb, max(baseColor.rgb, roseTint) * half3(1.0, 0.85, 0.88), half(blushField * uBlush * 0.28));
         }
 
         if (uAngry > 0.01) {
-            float edgeDist = length(uv - float2(0.45, 0.38));
-            float rim = smoothstep(0.25, 0.72, edgeDist);
-            baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * half3(1.08, 0.88, 0.96) + half3(0.05, 0.0, 0.02), half(rim * uAngry * 0.55));
+            float edgeDist = length(imgUv - float2(0.5, 0.42));
+            float rim = smoothstep(0.26, 0.75, edgeDist);
+            baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * half3(1.08, 0.88, 0.96) + half3(0.05, 0.0, 0.02), half(rim * uAngry * 0.45));
         }
 
         return baseColor;
@@ -196,6 +250,7 @@ fun ArushiLivePortrait(
     emotion: ArushiEmotion,
     micLevel: Float,
     speakerLevel: Float,
+    customization: CompanionCustomizationPrefs = CompanionCustomizationPrefs(),
     modifier: Modifier = Modifier,
     edgeVignette: Boolean = true
 ) {
@@ -208,6 +263,23 @@ fun ArushiLivePortrait(
                 timeSec = (frameNanos - startNanos) / 1_000_000_000f
             }
         }
+    }
+
+    val isCustomPhoto = customization.selectedAvatarId == AvatarCatalog.CUSTOM_PHOTO_ID &&
+        !customization.customAvatarPath.isNullOrBlank()
+
+    val customBitmap by produceState<ImageBitmap?>(initialValue = null, customization.customAvatarPath, isCustomPhoto) {
+        value = if (isCustomPhoto) {
+            withContext(Dispatchers.IO) {
+                decodeSampledBitmap(customization.customAvatarPath!!)
+            }
+        } else {
+            null
+        }
+    }
+
+    val selectedAvatar = remember(customization.selectedAvatarId) {
+        AvatarCatalog.findById(customization.selectedAvatarId)
     }
 
     val isAudioSpeaking = assistantState == AssistantState.SPEAKING || speakerLevel > 0.02f
@@ -232,24 +304,32 @@ fun ArushiLivePortrait(
     val breathSin = sin(timeSec * 1.4f)
     val swaySin = sin(timeSec * 0.65f)
 
-    val targetAsset = when (emotion) {
-        ArushiEmotion.ANGRY -> ArushiPortraitAsset.ANGRY
-        ArushiEmotion.SHY -> ArushiPortraitAsset.SHY
-        else -> ArushiPortraitAsset.NORMAL
+    val targetPose = when (emotion) {
+        ArushiEmotion.ANGRY -> ArushiPortraitPose.ANGRY
+        ArushiEmotion.SHY -> ArushiPortraitPose.SHY
+        else -> ArushiPortraitPose.NORMAL
     }
 
-    val syllableWave = (0.64f + 0.24f * sin(timeSec * 16.5f) + 0.12f * sin(timeSec * 27.3f)).coerceIn(0.25f, 1.0f)
+    val activeLandmarks: FaceLandmarks = remember(selectedAvatar, targetPose) {
+        when (targetPose) {
+            ArushiPortraitPose.ANGRY -> selectedAvatar.angryLandmarks ?: selectedAvatar.defaultLandmarks
+            ArushiPortraitPose.SHY -> selectedAvatar.shyLandmarks ?: selectedAvatar.defaultLandmarks
+            ArushiPortraitPose.NORMAL -> selectedAvatar.defaultLandmarks
+        }
+    }
+
+    val syllableWave = (0.58f + 0.28f * sin(timeSec * 17.5f) + 0.14f * sin(timeSec * 29.0f)).coerceIn(0.18f, 1.0f)
     val mouthOpen = if (isAudioSpeaking && smoothSpeechRms > 0.025f) {
-        (smoothSpeechRms * 1.18f * syllableWave).coerceIn(0f, 1f)
+        (smoothSpeechRms * 1.12f * syllableWave).coerceIn(0f, 1f)
     } else {
         0f
     }
-    val lipRound = ((sin(timeSec * 9.2f) + 1f) * 0.5f) * if (mouthOpen > 0.05f) 0.8f else 0f
+    val lipRound = ((sin(timeSec * 9.2f) + 1f) * 0.5f) * if (mouthOpen > 0.05f) 0.72f else 0f
 
-    val blinkPhase = timeSec % 3.8f
-    val blinkAmount = if (blinkPhase in 3.55f..3.74f) {
-        val norm = (blinkPhase - 3.55f) / 0.19f
-        sin(norm * PI).toFloat().pow(1.4f)
+    val blinkPhase = timeSec % 4.1f
+    val blinkAmount = if (blinkPhase in 3.84f..4.04f) {
+        val norm = (blinkPhase - 3.84f) / 0.20f
+        sin(norm * PI).toFloat().pow(1.3f)
     } else {
         0f
     }
@@ -265,25 +345,25 @@ fun ArushiLivePortrait(
         label = "arushi_angry"
     )
 
-    val nodOffset = if (mouthOpen > 0.05f) sin(timeSec * 6.8f) * mouthOpen * 2.6f else 0f
+    val nodOffset = if (mouthOpen > 0.05f) sin(timeSec * 6.8f) * mouthOpen * 2.4f else 0f
     val angryShake = if (emotion == ArushiEmotion.ANGRY && mouthOpen > 0.1f) {
-        sin(timeSec * 24f) * mouthOpen * 1.4f
+        sin(timeSec * 24f) * mouthOpen * 1.2f
     } else {
         0f
     }
     val presenceScale by animateFloatAsState(
         targetValue = when {
-            isAudioSpeaking -> 1.04f
-            assistantState == AssistantState.LISTENING -> 1.025f
+            isAudioSpeaking -> 1.036f
+            assistantState == AssistantState.LISTENING -> 1.02f
             else -> 1.0f
         },
         animationSpec = tween(600, easing = FastOutSlowInEasing),
         label = "arushi_presence_scale"
     )
     val tiltTarget = when (emotion) {
-        ArushiEmotion.SHY -> -2.2f
-        ArushiEmotion.ANGRY -> 1.6f
-        ArushiEmotion.TEASING -> -1.4f
+        ArushiEmotion.SHY -> -2.0f
+        ArushiEmotion.ANGRY -> 1.4f
+        ArushiEmotion.TEASING, ArushiEmotion.HAPPY -> -1.1f
         else -> 0f
     }
     val emotionTilt by animateFloatAsState(
@@ -314,6 +394,18 @@ fun ArushiLivePortrait(
         }
     }
 
+    val shouldAnimateLandmarks = customization.faceAnimationEnabled && !isCustomPhoto && selectedAvatar.supportsFacialShader
+    val imgWidthPx: Float
+    val imgHeightPx: Float
+    val loadedCustom = customBitmap
+    if (isCustomPhoto && loadedCustom != null) {
+        imgWidthPx = loadedCustom.width.toFloat().coerceAtLeast(1f)
+        imgHeightPx = loadedCustom.height.toFloat().coerceAtLeast(1f)
+    } else {
+        imgWidthPx = 1024f
+        imgHeightPx = 1024f
+    }
+
     Box(
         modifier = modifier.background(ObsidianDeep),
         contentAlignment = Alignment.Center
@@ -322,54 +414,72 @@ fun ArushiLivePortrait(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val liveScale = presenceScale + breathSin * 0.008f + mouthOpen * 0.010f
+                    val liveScale = presenceScale + breathSin * 0.008f + mouthOpen * 0.009f
                     scaleX = liveScale
                     scaleY = liveScale
-                    translationY = (breathSin * 3.2f + nodOffset)
-                    translationX = (swaySin * 2.2f + angryShake)
-                    rotationZ = emotionTilt + swaySin * 0.75f
-                    rotationY = swaySin * 1.4f + (if (emotion == ArushiEmotion.SHY) 2.2f else 0f)
-                    rotationX = breathSin * 0.8f
+                    translationY = (breathSin * 3.0f + nodOffset)
+                    translationX = (swaySin * 2.0f + angryShake)
+                    rotationZ = emotionTilt + swaySin * 0.65f
+                    rotationY = swaySin * 1.2f + (if (emotion == ArushiEmotion.SHY) 2.0f else 0f)
+                    rotationX = breathSin * 0.7f
                     cameraDistance = 14f * density
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
                         renderEffect = buildArushiRenderEffect(
                             shader = runtimeShader,
-                            width = size.width,
-                            height = size.height,
+                            boxWidth = size.width,
+                            boxHeight = size.height,
+                            imgWidth = imgWidthPx,
+                            imgHeight = imgHeightPx,
+                            landmarks = activeLandmarks,
                             mouthOpen = mouthOpen,
                             lipRound = lipRound,
                             blink = blinkAmount,
                             blush = blushAmount,
-                            angry = angryAmount
+                            angry = angryAmount,
+                            enableFaceAnim = shouldAnimateLandmarks
                         )
                     }
                 }
         ) {
-            Crossfade(
-                targetState = targetAsset,
-                animationSpec = tween(420),
-                label = "arushi_expression_crossfade"
-            ) { asset ->
-                val drawableRes = when (asset) {
-                    ArushiPortraitAsset.NORMAL -> R.drawable.arushi_normal
-                    ArushiPortraitAsset.SHY -> R.drawable.arushi_shy
-                    ArushiPortraitAsset.ANGRY -> R.drawable.arushi_angry
-                }
+            if (isCustomPhoto && loadedCustom != null) {
                 Image(
-                    painter = painterResource(id = drawableRes),
+                    bitmap = loadedCustom,
                     contentDescription = stringResource(R.string.arushi_portrait_desc),
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
                     modifier = Modifier.fillMaxSize()
                 )
+            } else {
+                Crossfade(
+                    targetState = Triple(selectedAvatar.id, targetPose, selectedAvatar.previewRes),
+                    animationSpec = tween(380),
+                    label = "avatar_expression_crossfade"
+                ) { (_, pose, defaultRes) ->
+                    val drawableRes = when (pose) {
+                        ArushiPortraitPose.SHY -> selectedAvatar.shyRes ?: defaultRes
+                        ArushiPortraitPose.ANGRY -> selectedAvatar.angryRes ?: defaultRes
+                        ArushiPortraitPose.NORMAL -> defaultRes
+                    }
+                    Image(
+                        painter = painterResource(id = drawableRes),
+                        contentDescription = stringResource(R.string.arushi_portrait_desc),
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || runtimeShader == null) {
                 FallbackFacialArticulationOverlay(
+                    imgWidth = imgWidthPx,
+                    imgHeight = imgHeightPx,
+                    landmarks = activeLandmarks,
                     mouthOpen = mouthOpen,
                     blinkAmount = blinkAmount,
-                    blushAmount = blushAmount
+                    blushAmount = blushAmount,
+                    enableFaceAnim = shouldAnimateLandmarks
                 )
             }
         }
@@ -379,7 +489,7 @@ fun ArushiLivePortrait(
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(Color.Transparent, auraColor.copy(alpha = auraStrength)),
-                    center = Offset(size.width * 0.46f, size.height * 0.36f),
+                    center = Offset(size.width * 0.50f, size.height * 0.38f),
                     radius = size.maxDimension * 0.65f
                 )
             )
@@ -387,16 +497,16 @@ fun ArushiLivePortrait(
                 drawRect(
                     brush = Brush.horizontalGradient(
                         0.0f to ObsidianDeep,
-                        0.12f to Color.Transparent,
-                        0.88f to Color.Transparent,
+                        0.10f to Color.Transparent,
+                        0.90f to Color.Transparent,
                         1.0f to ObsidianDeep
                     )
                 )
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.0f to ObsidianDeep.copy(alpha = 0.25f),
-                        0.15f to Color.Transparent,
-                        0.72f to Color.Transparent,
+                        0.0f to ObsidianDeep.copy(alpha = 0.22f),
+                        0.14f to Color.Transparent,
+                        0.74f to Color.Transparent,
                         1.0f to ObsidianDeep
                     )
                 )
@@ -422,7 +532,7 @@ fun ArushiEmblem(
     ) {
         Icon(
             imageVector = Icons.Rounded.AutoAwesome,
-            contentDescription = "Arushi emblem",
+            contentDescription = "Aarushi emblem",
             tint = Color.White,
             modifier = Modifier.fillMaxSize(0.56f)
         )
@@ -432,79 +542,120 @@ fun ArushiEmblem(
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private fun buildArushiRenderEffect(
     shader: RuntimeShader,
-    width: Float,
-    height: Float,
+    boxWidth: Float,
+    boxHeight: Float,
+    imgWidth: Float,
+    imgHeight: Float,
+    landmarks: FaceLandmarks,
     mouthOpen: Float,
     lipRound: Float,
     blink: Float,
     blush: Float,
-    angry: Float
+    angry: Float,
+    enableFaceAnim: Boolean
 ): androidx.compose.ui.graphics.RenderEffect {
-    shader.setFloatUniform("iResolution", width.coerceAtLeast(1f), height.coerceAtLeast(1f))
+    shader.setFloatUniform("iResolution", boxWidth.coerceAtLeast(1f), boxHeight.coerceAtLeast(1f))
+    shader.setFloatUniform("uImgSize", imgWidth.coerceAtLeast(1f), imgHeight.coerceAtLeast(1f))
+    shader.setFloatUniform("uLeftEye", landmarks.leftEyeX, landmarks.leftEyeY)
+    shader.setFloatUniform("uRightEye", landmarks.rightEyeX, landmarks.rightEyeY)
+    shader.setFloatUniform("uMouthCenter", landmarks.mouthX, landmarks.mouthY)
+    shader.setFloatUniform("uLeftCheek", landmarks.leftCheekX, landmarks.leftCheekY)
+    shader.setFloatUniform("uRightCheek", landmarks.rightCheekX, landmarks.rightCheekY)
+    shader.setFloatUniform("uMouthHalfW", landmarks.mouthHalfWidth)
+    shader.setFloatUniform("uTiltRad", landmarks.tiltRadians)
     shader.setFloatUniform("uMouthOpen", mouthOpen)
     shader.setFloatUniform("uLipRound", lipRound)
     shader.setFloatUniform("uBlink", blink)
     shader.setFloatUniform("uBlush", blush)
     shader.setFloatUniform("uAngry", angry)
+    shader.setFloatUniform("uEnableFaceAnim", if (enableFaceAnim) 1f else 0f)
     return RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
 }
 
 @Composable
 private fun FallbackFacialArticulationOverlay(
+    imgWidth: Float,
+    imgHeight: Float,
+    landmarks: FaceLandmarks,
     mouthOpen: Float,
     blinkAmount: Float,
-    blushAmount: Float
+    blushAmount: Float,
+    enableFaceAnim: Boolean
 ) {
+    if (!enableFaceAnim) return
+
     Canvas(modifier = Modifier.fillMaxSize()) {
+        val cropScale = max(size.width / imgWidth, size.height / imgHeight)
+        val dispW = imgWidth * cropScale
+        val dispH = imgHeight * cropScale
+        val offX = (size.width - dispW) * 0.5f
+        val offY = 0f
+
+        fun toBox(uvX: Float, uvY: Float): Offset = Offset(offX + uvX * dispW, offY + uvY * dispH)
+        val tiltDeg = (landmarks.tiltRadians * 180f / PI).toFloat()
+
         if (blushAmount > 0.01f) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFF43F5E).copy(alpha = 0.22f * blushAmount), Color.Transparent),
-                    center = Offset(size.width * 0.325f, size.height * 0.390f),
-                    radius = size.width * 0.085f
-                ),
-                center = Offset(size.width * 0.325f, size.height * 0.390f),
-                radius = size.width * 0.085f
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFF43F5E).copy(alpha = 0.22f * blushAmount), Color.Transparent),
-                    center = Offset(size.width * 0.505f, size.height * 0.348f),
-                    radius = size.width * 0.085f
-                ),
-                center = Offset(size.width * 0.505f, size.height * 0.348f),
-                radius = size.width * 0.085f
-            )
+            val lCheek = toBox(landmarks.leftCheekX, landmarks.leftCheekY)
+            val rCheek = toBox(landmarks.rightCheekX, landmarks.rightCheekY)
+            val blushR = dispW * landmarks.mouthHalfWidth * 1.9f
+            listOf(lCheek, rCheek).forEach { pt ->
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFF43F5E).copy(alpha = 0.22f * blushAmount), Color.Transparent),
+                        center = pt,
+                        radius = blushR
+                    ),
+                    center = pt,
+                    radius = blushR
+                )
+            }
         }
 
-        if (mouthOpen > 0.04f) {
-            val mx = size.width * 0.440f
-            val my = size.height * 0.427f
-            val mw = size.width * 0.068f
-            val mh = size.height * (0.008f + mouthOpen * 0.024f)
-            rotate(degrees = -15.4f, pivot = Offset(mx, my)) {
+        if (mouthOpen > 0.08f) {
+            val mouthPos = toBox(landmarks.mouthX, landmarks.mouthY)
+            val mw = dispW * landmarks.mouthHalfWidth * 1.65f
+            val mh = dispW * landmarks.mouthHalfWidth * (0.08f + mouthOpen * 0.34f)
+            rotate(degrees = tiltDeg, pivot = mouthPos) {
                 drawOval(
-                    color = Color(0xFF21070C).copy(alpha = (0.45f + mouthOpen * 0.45f).coerceIn(0f, 0.9f)),
-                    topLeft = Offset(mx - mw / 2f, my - mh / 2f),
+                    color = Color(0xFF3A0E16).copy(alpha = (0.35f + mouthOpen * 0.40f).coerceIn(0f, 0.78f)),
+                    topLeft = Offset(mouthPos.x - mw / 2f, mouthPos.y - mh / 2f),
                     size = Size(mw, mh)
                 )
             }
         }
 
-        if (blinkAmount > 0.05f) {
-            val lidColor = Color(0xFFA87B78).copy(alpha = blinkAmount * 0.72f)
+        if (blinkAmount > 0.12f) {
+            val eyeW = dispW * landmarks.mouthHalfWidth * 1.35f
+            val eyeH = dispW * landmarks.mouthHalfWidth * 0.42f * blinkAmount
+            val lashColor = Color(0xFF28181D).copy(alpha = blinkAmount * 0.55f)
             listOf(
-                Offset(size.width * 0.344f, size.height * 0.328f),
-                Offset(size.width * 0.465f, size.height * 0.294f)
+                toBox(landmarks.leftEyeX, landmarks.leftEyeY),
+                toBox(landmarks.rightEyeX, landmarks.rightEyeY)
             ).forEach { eye ->
-                rotate(degrees = -15.4f, pivot = eye) {
-                    drawOval(
-                        color = lidColor,
-                        topLeft = Offset(eye.x - size.width * 0.028f, eye.y - size.height * 0.014f),
-                        size = Size(size.width * 0.056f, size.height * 0.028f * blinkAmount)
+                rotate(degrees = tiltDeg, pivot = eye) {
+                    drawLine(
+                        color = lashColor,
+                        start = Offset(eye.x - eyeW * 0.45f, eye.y + eyeH * 0.25f),
+                        end = Offset(eye.x + eyeW * 0.45f, eye.y + eyeH * 0.25f),
+                        strokeWidth = 2.4f
                     )
                 }
             }
         }
     }
+}
+
+private fun decodeSampledBitmap(path: String): ImageBitmap? {
+    val file = File(path)
+    if (!file.exists()) return null
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 1280 || bounds.outHeight / sample > 1280) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+    }.getOrNull()
 }

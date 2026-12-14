@@ -36,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FaceRetouchingNatural
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
@@ -68,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ArushiViewModel
 import com.example.audio.VoiceGateMode
 import com.example.audio.VoiceGateSnapshot
+import com.example.data.CompanionCustomizationPrefs
 import com.example.live.AssistantState
 import com.example.live.LiveTranscriptSnapshot
 import com.example.ui.theme.AmberConnecting
@@ -122,6 +125,8 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val voiceProfile by viewModel.voiceProfile.collectAsStateWithLifecycle()
     val voiceEnrollmentState by viewModel.voiceEnrollmentState.collectAsStateWithLifecycle()
     val voiceGateState by viewModel.voiceGateState.collectAsStateWithLifecycle()
+    val customization by viewModel.customization.collectAsStateWithLifecycle()
+    val lastLatencyMs by viewModel.lastLatencyMs.collectAsStateWithLifecycle()
 
     val hasCredentials = savedApiKey.isNotBlank() || viewModel.hasFirebaseConfig
     val needsApiKeyCard = isApiKeyLoaded && !hasCredentials
@@ -141,6 +146,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     var showShareMediaSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showVoiceIdSheet by remember { mutableStateOf(false) }
+    var showAvatarStudioSheet by remember { mutableStateOf(false) }
 
     BackHandler(enabled = selectedTab != ArushiTab.HOME) {
         selectedTab = ArushiTab.HOME
@@ -193,6 +199,10 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) viewModel.onMediaUriSelected(uri) }
+
+    val customAvatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) viewModel.saveCustomAvatarUri(uri) }
 
     val pdfPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -347,6 +357,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 emotion = emotion,
                                                 micLevel = micLevel,
                                                 speakerLevel = speakerLevel,
+                                                customization = customization,
                                                 isCameraActive = isCameraActive,
                                                 isFrontCamera = isFrontCamera,
                                                 transcript = transcript,
@@ -355,6 +366,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 onFlipCamera = { viewModel.flipCamera() },
                                                 onCloseCamera = { viewModel.stopCamera() },
                                                 onSelectEmotion = { viewModel.setEmotionPreview(it) },
+                                                onOpenAvatarStudio = { showAvatarStudioSheet = true },
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             Box(
@@ -411,6 +423,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 savedUserName = savedUserName,
                                                 lastLeftOff = lastLeftOff,
                                                 savedGeminiKey = savedApiKey,
+                                                customization = customization,
                                                 voiceProfile = voiceProfile,
                                                 hasMicPermission = hasMicPermission,
                                                 hasCameraPermission = hasCameraPermission,
@@ -420,6 +433,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
                                                 isBackgroundRestricted = isBackgroundRestricted,
                                                 onOpenHistory = { showHistorySheet = true },
+                                                onOpenAvatarStudio = { showAvatarStudioSheet = true },
                                                 onOpenVoiceId = { showVoiceIdSheet = true },
                                                 onOpenDiagnostics = { showDiagnosticsSheet = true },
                                                 onRequestMic = requestMicPermissionOrSettings,
@@ -486,6 +500,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                         emotion = emotion,
                                         micLevel = micLevel,
                                         speakerLevel = speakerLevel,
+                                        customization = customization,
                                         isCameraActive = isCameraActive,
                                         isFrontCamera = isFrontCamera,
                                         transcript = transcript,
@@ -494,6 +509,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                         onFlipCamera = { viewModel.flipCamera() },
                                         onCloseCamera = { viewModel.stopCamera() },
                                         onSelectEmotion = { viewModel.setEmotionPreview(it) },
+                                        onOpenAvatarStudio = { showAvatarStudioSheet = true },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(1.12f)
@@ -543,6 +559,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                             savedUserName = savedUserName,
                                             lastLeftOff = lastLeftOff,
                                             savedGeminiKey = savedApiKey,
+                                            customization = customization,
                                             voiceProfile = voiceProfile,
                                             hasMicPermission = hasMicPermission,
                                             hasCameraPermission = hasCameraPermission,
@@ -552,6 +569,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                             isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
                                             isBackgroundRestricted = isBackgroundRestricted,
                                             onOpenHistory = { showHistorySheet = true },
+                                            onOpenAvatarStudio = { showAvatarStudioSheet = true },
                                             onOpenVoiceId = { showVoiceIdSheet = true },
                                             onOpenDiagnostics = { showDiagnosticsSheet = true },
                                             onRequestMic = requestMicPermissionOrSettings,
@@ -683,6 +701,31 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         }
     }
 
+    if (showAvatarStudioSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAvatarStudioSheet = false },
+            sheetState = sheetState,
+            containerColor = ObsidianSurface,
+            contentColor = TextPrimary
+        ) {
+            AvatarStudioSheet(
+                customization = customization,
+                currentEmotion = emotion,
+                onSelectBuiltInAvatar = { viewModel.selectBuiltInAvatar(it) },
+                onPickCustomAvatarPhoto = {
+                    customAvatarPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onSelectVoiceName = { viewModel.selectVoiceName(it) },
+                onSelectEmotion = { viewModel.setEmotionPreview(it) },
+                onToggleFaceAnimation = { viewModel.setFaceAnimationEnabled(it) },
+                onClose = { showAvatarStudioSheet = false }
+            )
+        }
+    }
+
     if (showDiagnosticsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -693,6 +736,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         ) {
             PipelineDiagnosticsSheet(
                 logs = logs,
+                lastLatencyMs = lastLatencyMs,
                 onTestSpeaker = { viewModel.testSpeaker440Hz() },
                 onClear = { viewModel.clearLogs() },
                 onClose = { showDiagnosticsSheet = false }
@@ -707,6 +751,7 @@ private fun ArushiHeroStage(
     emotion: ArushiEmotion,
     micLevel: Float,
     speakerLevel: Float,
+    customization: CompanionCustomizationPrefs,
     isCameraActive: Boolean,
     isFrontCamera: Boolean,
     transcript: LiveTranscriptSnapshot,
@@ -715,6 +760,7 @@ private fun ArushiHeroStage(
     onFlipCamera: () -> Unit,
     onCloseCamera: () -> Unit,
     onSelectEmotion: (ArushiEmotion) -> Unit,
+    onOpenAvatarStudio: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -744,6 +790,7 @@ private fun ArushiHeroStage(
                     emotion = emotion,
                     micLevel = micLevel,
                     speakerLevel = speakerLevel,
+                    customization = customization,
                     edgeVignette = false,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -754,8 +801,39 @@ private fun ArushiHeroStage(
                 emotion = emotion,
                 micLevel = micLevel,
                 speakerLevel = speakerLevel,
+                customization = customization,
                 modifier = Modifier.fillMaxSize()
             )
+
+            Surface(
+                color = ObsidianDeep.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.78f)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenAvatarStudio)
+                    .testTag("hero_customize_avatar_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FaceRetouchingNatural,
+                        contentDescription = "Customize avatar & voice",
+                        tint = LavenderGlow,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Avatars & Voice",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextPrimary
+                    )
+                }
+            }
         }
 
         Column(
@@ -776,12 +854,13 @@ private fun ArushiHeroStage(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         listOf(
+                            ArushiEmotion.HAPPY to "Playful",
                             ArushiEmotion.NORMAL to "Natural",
                             ArushiEmotion.SHY to "Shy",
                             ArushiEmotion.ANGRY to "Angry"
                         ).forEach { (mood, label) ->
                             val selected = emotion == mood ||
-                                (mood == ArushiEmotion.NORMAL && (emotion == ArushiEmotion.HAPPY || emotion == ArushiEmotion.TEASING))
+                                (mood == ArushiEmotion.HAPPY && emotion == ArushiEmotion.TEASING)
                             Surface(
                                 color = if (selected) ElectricViolet.copy(alpha = 0.30f) else Color.Transparent,
                                 shape = RoundedCornerShape(50),
@@ -873,6 +952,7 @@ private fun ArushiSecondaryTabContent(
     savedUserName: String?,
     lastLeftOff: String?,
     savedGeminiKey: String,
+    customization: CompanionCustomizationPrefs,
     voiceProfile: com.example.audio.VoiceProfile?,
     hasMicPermission: Boolean,
     hasCameraPermission: Boolean,
@@ -882,6 +962,7 @@ private fun ArushiSecondaryTabContent(
     isWhatsAppAutoSendEnabled: Boolean,
     isBackgroundRestricted: Boolean,
     onOpenHistory: () -> Unit,
+    onOpenAvatarStudio: () -> Unit,
     onOpenVoiceId: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onRequestMic: () -> Unit,
@@ -916,6 +997,7 @@ private fun ArushiSecondaryTabContent(
             emotion = emotion,
             micLevel = micLevel,
             speakerLevel = speakerLevel,
+            customization = customization,
             isCameraActive = isCameraActive,
             isFrontCamera = isFrontCamera,
             voiceProfile = voiceProfile,
@@ -924,11 +1006,13 @@ private fun ArushiSecondaryTabContent(
             onCloseCamera = { viewModel.stopCamera() },
             onFrameCaptured = { viewModel.onLiveCameraFrame(it) },
             onSelectEmotion = { viewModel.setEmotionPreview(it) },
+            onOpenAvatarStudio = onOpenAvatarStudio,
             onOpenVoiceId = onOpenVoiceId,
             onExecuteHint = { viewModel.sendTextMessage(it) }
         )
         ArushiTab.SETTINGS -> ArushiSettingsTabView(
             savedGeminiKey = savedGeminiKey,
+            customization = customization,
             voiceProfile = voiceProfile,
             hasMicPermission = hasMicPermission,
             hasCameraPermission = hasCameraPermission,
@@ -938,6 +1022,7 @@ private fun ArushiSecondaryTabContent(
             isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
             isBackgroundRestricted = isBackgroundRestricted,
             onOpenApiConfig = { viewModel.openApiKeyDialog() },
+            onOpenAvatarStudio = onOpenAvatarStudio,
             onOpenVoiceId = onOpenVoiceId,
             onRequestMic = onRequestMic,
             onRequestCamera = onToggleCamera,

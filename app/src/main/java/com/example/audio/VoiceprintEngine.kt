@@ -514,7 +514,7 @@ object VoiceprintEngine {
 class RealtimeVoiceGate(
     private val profile: VoiceProfile
 ) {
-    private val preRollQueue = ArrayDeque<ByteArray>(7)
+    private val preRollQueue = ArrayDeque<ByteArray>(10)
     private val recentVoicedWindow = ArrayDeque<FrameFeatures>(40)
 
     private var adaptiveNoiseFloor = 0.005f
@@ -545,6 +545,7 @@ class RealtimeVoiceGate(
         pcmBytes: ByteArray,
         arushiCurrentlySpeaking: Boolean
     ): Pair<VoiceGateDecision, VoiceGateSnapshot> {
+        val chunkDurationMs = ((pcmBytes.size / 2) * 1000L / VoiceprintEngine.SAMPLE_RATE).coerceAtLeast(20L)
         val chunkRms = computeChunkRms(pcmBytes)
         val speechThreshold = max(0.006f, adaptiveNoiseFloor * 2.1f)
 
@@ -553,8 +554,8 @@ class RealtimeVoiceGate(
             adaptiveNoiseFloor = (0.94f * adaptiveNoiseFloor + 0.06f * chunkRms).coerceIn(0.002f, 0.025f)
         }
 
-        // Keep 600ms rolling pre-roll so the start of any command ("Arushi", "YouTube...") is never clipped
-        if (preRollQueue.size >= 6) {
+        // Keep ~360ms rolling pre-roll so the start of any command ("Arushi", "YouTube...") is never clipped
+        if (preRollQueue.size >= 9) {
             preRollQueue.removeFirst()
         }
         preRollQueue.addLast(pcmBytes)
@@ -567,28 +568,29 @@ class RealtimeVoiceGate(
         if (voicedFrames.isEmpty()) {
             inBlockedBurst = false
             consecutiveNonOwnerChunks = 0
-            unvoicedGapMs += 100L
+            unvoicedGapMs += chunkDurationMs
             if (blockedHoldMs > 0L) {
-                blockedHoldMs = (blockedHoldMs - 100L).coerceAtLeast(0L)
+                blockedHoldMs = (blockedHoldMs - chunkDurationMs).coerceAtLeast(0L)
             }
 
             // Clear stale acoustic buffer on real pause so old noise never contaminates next utterance
-            if (!gateOpen && unvoicedGapMs >= 200L) {
+            if (!gateOpen && unvoicedGapMs >= 160L) {
                 recentVoicedWindow.clear()
             }
 
             if (gateOpen) {
-                ownerSilenceHangoverMs += 100L
-                if (ownerSilenceHangoverMs <= 700L) {
+                ownerSilenceHangoverMs += chunkDurationMs
+                if (ownerSilenceHangoverMs <= 260L) {
                     return VoiceGateDecision.ForwardAudio(listOf(pcmBytes), false) to currentSnapshot(
                         VoiceGateMode.OWNER_CONFIRMED
                     )
                 } else {
-                    // Flush 800ms clean digital silence so Gemini Live VAD triggers immediate reply with zero lag
+                    // Flush ~400ms clean digital silence so Gemini Live VAD triggers immediate reply
                     gateOpen = false
                     ownerSilenceHangoverMs = 0L
                     recentVoicedWindow.clear()
-                    val silenceChunks = List(8) { ByteArray(pcmBytes.size) }
+                    val silenceCount = (400L / chunkDurationMs).toInt().coerceIn(4, 12)
+                    val silenceChunks = List(silenceCount) { ByteArray(pcmBytes.size) }
                     return VoiceGateDecision.FlushTurnSilence(silenceChunks) to currentSnapshot(
                         if (confirmedInSession) VoiceGateMode.OWNER_CONFIRMED else VoiceGateMode.AWAITING_CONFIRMATION
                     )
@@ -606,8 +608,8 @@ class RealtimeVoiceGate(
             recentVoicedWindow.addLast(f)
         }
 
-        // Decision after ~6 voiced frames (~75ms) so response is snappy without clipping onset
-        if (recentVoicedWindow.size < 6) {
+        // Decision after ~5 voiced frames (~60ms) so response is snappy without clipping onset
+        if (recentVoicedWindow.size < 5) {
             return if (gateOpen) {
                 ownerSilenceHangoverMs = 0L
                 VoiceGateDecision.ForwardAudio(listOf(pcmBytes), false) to currentSnapshot(VoiceGateMode.OWNER_CONFIRMED)
@@ -651,7 +653,7 @@ class RealtimeVoiceGate(
             }
         } else {
             consecutiveNonOwnerChunks++
-            if (gateOpen && consecutiveNonOwnerChunks < 3) {
+            if (gateOpen && consecutiveNonOwnerChunks < 4) {
                 // Tolerate brief consonant/noise glitch while owner is actively speaking
                 return VoiceGateDecision.ForwardAudio(listOf(pcmBytes), false) to currentSnapshot(
                     VoiceGateMode.OWNER_CONFIRMED
@@ -662,14 +664,15 @@ class RealtimeVoiceGate(
                 inBlockedBurst = true
                 blockedBursts++
             }
-            blockedHoldMs = 1400L
+            blockedHoldMs = 1000L
 
             if (gateOpen) {
                 gateOpen = false
                 ownerSilenceHangoverMs = 0L
                 consecutiveNonOwnerChunks = 0
                 recentVoicedWindow.clear()
-                val silenceChunks = List(8) { ByteArray(pcmBytes.size) }
+                val silenceCount = (400L / chunkDurationMs).toInt().coerceIn(4, 12)
+                val silenceChunks = List(silenceCount) { ByteArray(pcmBytes.size) }
                 VoiceGateDecision.FlushTurnSilence(silenceChunks) to currentSnapshot(
                     VoiceGateMode.BLOCKED_OTHER_SPEAKER
                 )

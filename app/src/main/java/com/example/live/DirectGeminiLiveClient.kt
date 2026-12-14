@@ -87,7 +87,7 @@ class DirectGeminiLiveClient(
     suspend fun connect(
         apiKey: String,
         systemPrompt: String,
-        voiceName: String = "Leda",
+        voiceName: String = "Zephyr",
         listener: DirectGeminiLiveListener
     ): String {
         val trimmedKey = apiKey.trim()
@@ -99,13 +99,34 @@ class DirectGeminiLiveClient(
         for ((index, modelName) in CANDIDATE_MODELS.withIndex()) {
             try {
                 logger.log("LIVE_WS", "Connecting direct Gemini Live WebSocket ($modelName, voice=$voiceName)")
-                connectSingleModel(
-                    apiKey = trimmedKey,
-                    modelName = modelName,
-                    systemPrompt = systemPrompt,
-                    voiceName = voiceName,
-                    listener = listener
-                )
+                try {
+                    connectSingleModel(
+                        apiKey = trimmedKey,
+                        modelName = modelName,
+                        systemPrompt = systemPrompt,
+                        voiceName = voiceName,
+                        includeLowLatencyTuning = true,
+                        listener = listener
+                    )
+                } catch (tuningErr: Exception) {
+                    val tuningMsg = tuningErr.message.orEmpty()
+                    val isConfigReject = !manuallyClosed.get() && (
+                        tuningMsg.contains("realtimeInputConfig", ignoreCase = true) ||
+                            tuningMsg.contains("automaticActivityDetection", ignoreCase = true) ||
+                            tuningMsg.contains("INVALID_ARGUMENT", ignoreCase = true) ||
+                            tuningMsg.contains("Unknown name", ignoreCase = true)
+                        )
+                    if (!isConfigReject) throw tuningErr
+                    logger.log("LIVE_WS", "Retrying $modelName setup with standard Live config")
+                    connectSingleModel(
+                        apiKey = trimmedKey,
+                        modelName = modelName,
+                        systemPrompt = systemPrompt,
+                        voiceName = voiceName,
+                        includeLowLatencyTuning = false,
+                        listener = listener
+                    )
+                }
                 return modelName
             } catch (e: Exception) {
                 lastError = e
@@ -129,6 +150,7 @@ class DirectGeminiLiveClient(
         modelName: String,
         systemPrompt: String,
         voiceName: String,
+        includeLowLatencyTuning: Boolean,
         listener: DirectGeminiLiveListener
     ) {
         activeModelName = modelName
@@ -143,7 +165,7 @@ class DirectGeminiLiveClient(
         val ws = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 logger.log("LIVE_WS", "WebSocket opened (HTTP ${response.code}); sending setup for $modelName")
-                val setupPayload = buildSetupPayload(modelName, systemPrompt, voiceName)
+                val setupPayload = buildSetupPayload(modelName, systemPrompt, voiceName, includeLowLatencyTuning)
                 webSocket.send(setupPayload)
             }
 
@@ -188,7 +210,7 @@ class DirectGeminiLiveClient(
 
         activeWebSocket = ws
         try {
-            withTimeout(15_000L) {
+            withTimeout(7_000L) {
                 setupDeferred.await()
             }
         } catch (e: Exception) {
@@ -478,12 +500,14 @@ class DirectGeminiLiveClient(
     private fun buildSetupPayload(
         modelName: String,
         systemPrompt: String,
-        voiceName: String
+        voiceName: String,
+        includeLowLatencyTuning: Boolean
     ): String {
         val payload = buildJsonObject {
             put("setup", buildJsonObject {
                 put("model", JsonPrimitive("models/$modelName"))
                 put("generationConfig", buildJsonObject {
+                    put("temperature", JsonPrimitive(1.0))
                     put("responseModalities", buildJsonArray {
                         add(JsonPrimitive("AUDIO"))
                     })
@@ -495,6 +519,17 @@ class DirectGeminiLiveClient(
                         })
                     })
                 })
+                if (includeLowLatencyTuning) {
+                    put("realtimeInputConfig", buildJsonObject {
+                        put("automaticActivityDetection", buildJsonObject {
+                            put("disabled", JsonPrimitive(false))
+                            put("startOfSpeechSensitivity", JsonPrimitive("START_SENSITIVITY_HIGH"))
+                            put("endOfSpeechSensitivity", JsonPrimitive("END_SENSITIVITY_HIGH"))
+                            put("prefixPaddingMs", JsonPrimitive(100))
+                            put("silenceDurationMs", JsonPrimitive(320))
+                        })
+                    })
+                }
                 put("systemInstruction", buildJsonObject {
                     put("parts", buildJsonArray {
                         add(buildJsonObject {

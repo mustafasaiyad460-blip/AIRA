@@ -24,6 +24,8 @@ class ArushiMemoryRepository(context: Context) {
     private var activeArushiMessageId: Long? = null
     private var lastUserSnippet: String = ""
     private var lastArushiSnippet: String = ""
+    private var lastArushiEmotion: String = "normal"
+    private var lastStreamPersistMs: Long = 0L
 
     val recentMessagesFlow: Flow<List<ConversationMessageEntity>> =
         dao.observeRecentMessages(150).map { it.reversed() }
@@ -43,29 +45,37 @@ class ArushiMemoryRepository(context: Context) {
         activeSessionId = id
         activeUserMessageId = null
         activeArushiMessageId = null
+        lastStreamPersistMs = 0L
         return id
     }
 
     fun recordUserUtterance(fullText: String) {
         val cleaned = fullText.trim()
         if (cleaned.isEmpty()) return
+        lastUserSnippet = cleaned
+
+        val nowTick = System.currentTimeMillis()
+        if (activeUserMessageId != null && (nowTick - lastStreamPersistMs) < 550L) {
+            return
+        }
+        lastStreamPersistMs = nowTick
 
         writeScope.launch {
             writeMutex.withLock {
                 val now = System.currentTimeMillis()
-                lastUserSnippet = cleaned
-                extractHeuristicMemories(cleaned, now)
+                val latest = lastUserSnippet.ifBlank { cleaned }
+                extractHeuristicMemories(latest, now)
 
                 val existingId = activeUserMessageId
                 if (existingId != null) {
-                    dao.updateMessage(existingId, cleaned, emotion = null, timestamp = now)
+                    dao.updateMessage(existingId, latest, emotion = null, timestamp = now)
                 } else {
                     activeArushiMessageId = null
                     activeUserMessageId = dao.insertMessage(
                         ConversationMessageEntity(
                             sessionId = activeSessionId,
                             role = "user",
-                            text = cleaned,
+                            text = latest,
                             timestamp = now
                         )
                     )
@@ -81,24 +91,32 @@ class ArushiMemoryRepository(context: Context) {
     ) {
         val cleaned = fullText.trim()
         if (cleaned.isEmpty()) return
+        lastArushiSnippet = cleaned
+        lastArushiEmotion = emotionName
+
+        val nowTick = System.currentTimeMillis()
+        if (activeArushiMessageId != null && (nowTick - lastStreamPersistMs) < 600L) {
+            return
+        }
+        lastStreamPersistMs = nowTick
 
         writeScope.launch {
             writeMutex.withLock {
                 val now = System.currentTimeMillis()
-                lastArushiSnippet = cleaned
+                val latest = lastArushiSnippet.ifBlank { cleaned }
                 // Once Arushi responds, the previous user utterance is finalized
                 activeUserMessageId = null
 
                 val existingId = activeArushiMessageId
                 if (existingId != null) {
-                    dao.updateMessage(existingId, cleaned, emotion = emotionName, timestamp = now)
+                    dao.updateMessage(existingId, latest, emotion = lastArushiEmotion, timestamp = now)
                 } else {
                     activeArushiMessageId = dao.insertMessage(
                         ConversationMessageEntity(
                             sessionId = activeSessionId,
                             role = "arushi",
-                            text = cleaned,
-                            emotion = emotionName,
+                            text = latest,
+                            emotion = lastArushiEmotion,
                             timestamp = now
                         )
                     )
@@ -109,11 +127,35 @@ class ArushiMemoryRepository(context: Context) {
     }
 
     fun finalizeCurrentTurn() {
+        val finalUser = lastUserSnippet
+        val finalArushi = lastArushiSnippet
+        val finalEmotion = lastArushiEmotion
+        lastStreamPersistMs = 0L
         writeScope.launch {
             writeMutex.withLock {
+                val now = System.currentTimeMillis()
+                if (finalUser.isNotBlank() && activeUserMessageId != null) {
+                    dao.updateMessage(activeUserMessageId!!, finalUser, emotion = null, timestamp = now)
+                }
+                if (finalArushi.isNotBlank()) {
+                    val existingId = activeArushiMessageId
+                    if (existingId != null) {
+                        dao.updateMessage(existingId, finalArushi, emotion = finalEmotion, timestamp = now)
+                    } else {
+                        dao.insertMessage(
+                            ConversationMessageEntity(
+                                sessionId = activeSessionId,
+                                role = "arushi",
+                                text = finalArushi,
+                                emotion = finalEmotion,
+                                timestamp = now
+                            )
+                        )
+                    }
+                }
                 activeUserMessageId = null
                 activeArushiMessageId = null
-                updateLastLeftOffLocked(System.currentTimeMillis())
+                updateLastLeftOffLocked(now)
             }
         }
     }

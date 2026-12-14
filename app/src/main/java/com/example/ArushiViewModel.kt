@@ -21,6 +21,7 @@ import com.example.audio.VoiceLockStrictness
 import com.example.audio.VoiceProfile
 import com.example.audio.VoiceprintEngine
 import com.example.data.ApiKeyRepository
+import com.example.data.CompanionCustomizationPrefs
 import com.example.data.VoiceProfileRepository
 import com.example.data.memory.ArushiMemoryRepository
 import com.example.data.memory.ConversationMessageEntity
@@ -103,10 +104,18 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     val transcript: StateFlow<LiveTranscriptSnapshot> = liveManager.transcript
     val lastAction: StateFlow<DeviceActionResult?> = liveManager.lastAction
     val voiceGateState: StateFlow<VoiceGateSnapshot> = liveManager.voiceGateState
+    val lastLatencyMs: StateFlow<Long?> = liveManager.lastLatencyMs
     val isSendingText: StateFlow<Boolean> = liveManager.isSendingText
     val micLevel: StateFlow<Float> = audioEngine.micLevel
     val speakerLevel: StateFlow<Float> = audioEngine.speakerLevel
     val pipelineLogs: StateFlow<List<PipelineLogEntry>> = logger.logs
+
+    val customization: StateFlow<CompanionCustomizationPrefs> =
+        apiKeyRepository.customizationFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = CompanionCustomizationPrefs()
+        )
 
     val voiceProfile: StateFlow<VoiceProfile?> =
         voiceProfileRepository.voiceProfileFlow.stateIn(
@@ -185,6 +194,11 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             apiKeyRepository.apiKeyFlow.collect { key ->
                 _savedApiKey.value = key
                 _isApiKeyLoaded.value = true
+            }
+        }
+        viewModelScope.launch {
+            apiKeyRepository.customizationFlow.collect { prefs ->
+                liveManager.updateCustomization(prefs, reconnectIfVoiceChanged = true)
             }
         }
         viewModelScope.launch {
@@ -317,7 +331,39 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setEmotionPreview(emotion: com.example.ui.ArushiEmotion) {
-        liveManager.setEmotionManually(emotion)
+        liveManager.setEmotionManually(emotion, reactInVoiceIfLive = true)
+    }
+
+    fun selectBuiltInAvatar(avatarId: String) {
+        viewModelScope.launch {
+            apiKeyRepository.selectBuiltInAvatar(avatarId)
+            logger.log("AVATAR", "Switched companion avatar -> $avatarId")
+        }
+    }
+
+    fun saveCustomAvatarUri(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = apiKeyRepository.saveCustomAvatarFromUri(uri)
+            if (savedPath != null) {
+                logger.log("AVATAR", "Saved custom photo avatar")
+            } else {
+                logger.log("AVATAR", "Could not read selected custom avatar photo", isError = true)
+            }
+        }
+    }
+
+    fun selectVoiceName(voiceName: String) {
+        viewModelScope.launch {
+            apiKeyRepository.selectVoiceName(voiceName)
+            logger.log("VOICE", "Selected Gemini voice preset -> $voiceName")
+        }
+    }
+
+    fun setFaceAnimationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            apiKeyRepository.setFaceAnimationEnabled(enabled)
+            logger.log("AVATAR", "Facial lip/eye animation ${if (enabled) "enabled" else "paused"}")
+        }
     }
 
     private val _hasMicPermission = MutableStateFlow(audioEngine.hasRecordPermission())
