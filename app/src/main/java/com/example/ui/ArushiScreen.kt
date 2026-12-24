@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import com.example.assistant.ArushiVoiceInteractionService
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -157,12 +158,16 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    var isDefaultAssistant by remember {
+        mutableStateOf(ArushiVoiceInteractionService.isDefaultAssistant(context))
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPermissions()
+                isDefaultAssistant = ArushiVoiceInteractionService.isDefaultAssistant(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -245,6 +250,10 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
+    }
+
+    val openAssistantSettings: () -> Unit = {
+        ArushiVoiceInteractionService.openAssistantSettings(context)
     }
 
     val requestMicPermissionOrSettings: () -> Unit = {
@@ -467,9 +476,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 hasSmsPermission = hasSmsPermission,
                                                 isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
                                                 isBackgroundRestricted = isBackgroundRestricted,
+                                                isDefaultAssistant = isDefaultAssistant,
                                                 onOpenHistory = { showHistorySheet = true },
                                                 onOpenAvatarStudio = { showAvatarStudioSheet = true },
                                                 onOpenVoiceId = { showVoiceIdSheet = true },
+                                                onOpenAssistantSettings = openAssistantSettings,
                                                 onOpenDiagnostics = { showDiagnosticsSheet = true },
                                                 onRequestMic = requestMicPermissionOrSettings,
                                                 onToggleCamera = onCameraButtonClick,
@@ -610,9 +621,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                             hasSmsPermission = hasSmsPermission,
                                             isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
                                             isBackgroundRestricted = isBackgroundRestricted,
+                                            isDefaultAssistant = isDefaultAssistant,
                                             onOpenHistory = { showHistorySheet = true },
                                             onOpenAvatarStudio = { showAvatarStudioSheet = true },
                                             onOpenVoiceId = { showVoiceIdSheet = true },
+                                            onOpenAssistantSettings = openAssistantSettings,
                                             onOpenDiagnostics = { showDiagnosticsSheet = true },
                                             onRequestMic = requestMicPermissionOrSettings,
                                             onToggleCamera = onCameraButtonClick,
@@ -1012,9 +1025,11 @@ private fun ArushiSecondaryTabContent(
     hasSmsPermission: Boolean,
     isWhatsAppAutoSendEnabled: Boolean,
     isBackgroundRestricted: Boolean,
+    isDefaultAssistant: Boolean,
     onOpenHistory: () -> Unit,
     onOpenAvatarStudio: () -> Unit,
     onOpenVoiceId: () -> Unit,
+    onOpenAssistantSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onRequestMic: () -> Unit,
     onToggleCamera: () -> Unit,
@@ -1072,9 +1087,11 @@ private fun ArushiSecondaryTabContent(
             hasSmsPermission = hasSmsPermission,
             isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
             isBackgroundRestricted = isBackgroundRestricted,
+            isDefaultAssistant = isDefaultAssistant,
             onOpenApiConfig = { viewModel.openApiKeyDialog() },
             onOpenAvatarStudio = onOpenAvatarStudio,
             onOpenVoiceId = onOpenVoiceId,
+            onOpenAssistantSettings = onOpenAssistantSettings,
             onRequestMic = onRequestMic,
             onRequestCamera = onToggleCamera,
             onRequestContacts = onRequestContacts,

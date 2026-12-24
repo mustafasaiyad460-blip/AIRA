@@ -721,9 +721,11 @@ fun ArushiSettingsTabView(
     hasSmsPermission: Boolean,
     isWhatsAppAutoSendEnabled: Boolean,
     isBackgroundRestricted: Boolean,
+    isDefaultAssistant: Boolean,
     onOpenApiConfig: () -> Unit,
     onOpenAvatarStudio: () -> Unit,
     onOpenVoiceId: () -> Unit,
+    onOpenAssistantSettings: () -> Unit,
     onRequestMic: () -> Unit,
     onRequestCamera: () -> Unit,
     onRequestContacts: () -> Unit,
@@ -774,6 +776,24 @@ fun ArushiSettingsTabView(
             actionLabel = if (savedGeminiKey.isNotBlank()) "Update" else "Add Key",
             isHealthy = savedGeminiKey.isNotBlank(),
             onClick = onOpenApiConfig
+        )
+
+        SettingsActionCard(
+            icon = Icons.Rounded.GraphicEq,
+            title = if (isDefaultAssistant) {
+                stringResource(R.string.default_assistant_active)
+            } else {
+                stringResource(R.string.set_default_assistant)
+            },
+            subtitle = if (isDefaultAssistant) {
+                "Active — long-press Power button or swipe corner over any screen"
+            } else {
+                "Long-press Power button to talk to Arushi without opening the app"
+            },
+            actionLabel = if (isDefaultAssistant) "Active" else "Set Default",
+            isHealthy = isDefaultAssistant,
+            onClick = onOpenAssistantSettings,
+            modifier = Modifier.testTag("set_default_assistant_card")
         )
 
         SettingsActionCard(
@@ -904,7 +924,8 @@ private fun SettingsActionCard(
     subtitle: String,
     actionLabel: String,
     isHealthy: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         color = ObsidianCard,
@@ -913,7 +934,7 @@ private fun SettingsActionCard(
             1.dp,
             if (isHealthy) EmeraldOnline.copy(alpha = 0.4f) else ObsidianCardBorder.copy(alpha = 0.7f)
         ),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)

@@ -100,6 +100,23 @@ class ArushiAudioEngine(
     private val _isPlayingAudio = MutableStateFlow(false)
     val isPlayingAudio: StateFlow<Boolean> = _isPlayingAudio.asStateFlow()
 
+    private val _isMicMuted = MutableStateFlow(false)
+    val isMicMuted: StateFlow<Boolean> = _isMicMuted.asStateFlow()
+
+    fun setMicrophoneMuted(muted: Boolean) {
+        _isMicMuted.value = muted
+        if (muted) {
+            _micLevel.value = 0f
+        }
+        logger.log("MIC", if (muted) "Microphone muted (overlay)" else "Microphone unmuted (overlay)")
+    }
+
+    fun toggleMicrophoneMuted(): Boolean {
+        val next = !_isMicMuted.value
+        setMicrophoneMuted(next)
+        return next
+    }
+
     fun hasRecordPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
             context,
@@ -400,6 +417,10 @@ class ArushiAudioEngine(
                 while (isActive && isRecording.get() && recordSessionToken.get() == myToken) {
                     val bytesRead = recorder.read(readBuffer, 0, readBuffer.size)
                     if (bytesRead > 0) {
+                        if (_isMicMuted.value) {
+                            _micLevel.value = 0f
+                            continue
+                        }
                         val chunk = readBuffer.copyOf(bytesRead)
                         _micLevel.value = computePcm16Rms(chunk)
                         if (chunkIndex == 0L || chunkIndex % 40L == 0L) {

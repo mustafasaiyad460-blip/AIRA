@@ -76,4 +76,7 @@
     <string name="whatsapp_autosend_rationale">Enable Arushi WhatsApp Auto-Send in Accessibility so WhatsApp messages send automatically after opening.</string>
     <string name="enable_whatsapp_autosend_btn">Enable Auto-Send</string>
     <string name="type_message_hint">Type your message for Arushi…</string>
+    <string name="assistant_service_label">Arushi Assistant</string>
+    <string name="set_default_assistant">Set as Default Assistant</string>
+    <string name="default_assistant_active">Default Assistant Active</string>
 </resources>

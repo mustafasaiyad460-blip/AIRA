@@ -264,7 +264,7 @@ class ArushiLiveManager(
         return "$baseHydratedPrompt\n\nActive Companion Identity: $currentAvatarDisplayName\nSelected Voice Character: $currentVoiceName\n$moodDirection"
     }
 
-    suspend fun startSession() {
+    suspend fun startSession(useForegroundService: Boolean = true) {
         if (sessionActive || _assistantState.value == AssistantState.CONNECTING) {
             logger.log("LIVE_SESSION", "Live session already active or connecting")
             return
@@ -345,7 +345,9 @@ class ArushiLiveManager(
 
             if (userApiKey.isNotEmpty()) {
                 startDirectApiKeySession(userApiKey, hydratedPrompt, currentVoiceName)
-                ArushiVoiceForegroundService.start(context, "$currentAvatarDisplayName • Listening in background")
+                if (useForegroundService) {
+                    ArushiVoiceForegroundService.start(context, "$currentAvatarDisplayName • Listening in background")
+                }
             } else {
                 logger.log("LIVE_SESSION", "Connecting via Firebase AI Logic ($currentAvatarDisplayName, $LIVE_MODEL_NAME, voice=$currentVoiceName)")
                 val session = createFirebaseLiveModel(hydratedPrompt, currentVoiceName).connect()
@@ -353,7 +355,9 @@ class ArushiLiveManager(
                 sessionActive = true
                 logger.log("LIVE_SESSION", "Gemini Live session connected successfully")
 
-                ArushiVoiceForegroundService.start(context, "$currentAvatarDisplayName • Active in background")
+                if (useForegroundService) {
+                    ArushiVoiceForegroundService.start(context, "$currentAvatarDisplayName • Active in background")
+                }
                 observePlaybackState()
                 startReceivingMessages(session)
 
@@ -1160,6 +1164,7 @@ class ArushiLiveManager(
         userTurnBuffer.clear()
         memoryRepository.finalizeCurrentTurn()
         ArushiVoiceForegroundService.stop(context)
+        audioEngine.setMicrophoneMuted(false)
         audioEngine.stopMicrophoneCapture()
         audioEngine.interruptAndClear()
         receiveJob?.cancel()
