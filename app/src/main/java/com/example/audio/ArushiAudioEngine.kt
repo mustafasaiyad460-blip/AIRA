@@ -225,6 +225,7 @@ class ArushiAudioEngine(
         return track
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun startPlaybackConsumerLocked() {
         if (playbackJob?.isActive == true) return
         playbackJob = engineScope.launch {

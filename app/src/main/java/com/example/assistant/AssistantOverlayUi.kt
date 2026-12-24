@@ -38,6 +38,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
@@ -45,10 +47,8 @@ import androidx.compose.material.icons.rounded.Headset
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -256,7 +256,7 @@ fun ArushiAssistantOverlayContent(
                                 icon = if (audioRouteState.mode == AudioOutputMode.EARPHONE) {
                                     Icons.Rounded.Headset
                                 } else {
-                                    Icons.Rounded.VolumeUp
+                                    Icons.AutoMirrored.Rounded.VolumeUp
                                 },
                                 label = if (audioRouteState.mode == AudioOutputMode.EARPHONE) {
                                     "Switch to Speaker"
@@ -273,7 +273,7 @@ fun ArushiAssistantOverlayContent(
                                 onClick = onOpenAssistantSettings
                             )
                             QuickActionRow(
-                                icon = Icons.Rounded.OpenInNew,
+                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
                                 label = "Open Full App",
                                 accent = LavenderGlow,
                                 onClick = onOpenFullApp

@@ -641,7 +641,8 @@ class AudioRouteManager(
     private fun isWiredOrUsbType(type: Int): Boolean {
         return type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
             type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-            type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                type == AudioDeviceInfo.TYPE_USB_HEADSET) ||
             type == AudioDeviceInfo.TYPE_USB_DEVICE
     }
 

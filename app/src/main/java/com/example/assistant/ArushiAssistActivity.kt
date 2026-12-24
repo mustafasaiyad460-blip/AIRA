@@ -1,6 +1,7 @@
 package com.example.assistant
 
 import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,7 +48,12 @@ class ArushiAssistActivity : ComponentActivity() {
                     scope.launch {
                         delay(190)
                         finish()
-                        overridePendingTransition(0, 0)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            overridePendingTransition(0, 0)
+                        }
                     }
                 }
             }
