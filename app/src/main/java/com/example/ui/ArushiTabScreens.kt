@@ -214,10 +214,10 @@ fun ArushiChatTabView(
                     reverseLayout = true,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (assistantState == AssistantState.SPEAKING && transcript.arushiSaid.isNotBlank()) {
+                    if (transcript.arushiSaid.isNotBlank() && assistantState == AssistantState.SPEAKING) {
                         item(key = "live_assistant_stream") {
                             ChatBubbleCard(
-                                speaker = "Arushi (Live)",
+                                speaker = "Arushi",
                                 text = transcript.arushiSaid,
                                 timeText = "Now",
                                 isUser = false,
@@ -228,7 +228,7 @@ fun ArushiChatTabView(
                     if (transcript.userHeard.isNotBlank() && assistantState == AssistantState.LISTENING) {
                         item(key = "live_user_stream") {
                             ChatBubbleCard(
-                                speaker = "You (Live)",
+                                speaker = "You",
                                 text = transcript.userHeard,
                                 timeText = "Now",
                                 isUser = true,

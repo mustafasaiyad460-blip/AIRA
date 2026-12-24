@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -68,6 +69,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ArushiViewModel
+import com.example.audio.AudioOutputMode
 import com.example.audio.VoiceGateMode
 import com.example.audio.VoiceGateSnapshot
 import com.example.data.CompanionCustomizationPrefs
@@ -96,6 +98,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val lastAction by viewModel.lastAction.collectAsStateWithLifecycle()
     val micLevel by viewModel.micLevel.collectAsStateWithLifecycle()
     val speakerLevel by viewModel.speakerLevel.collectAsStateWithLifecycle()
+    val audioRouteState by viewModel.audioRouteState.collectAsStateWithLifecycle()
     val hasMicPermission by viewModel.hasMicPermission.collectAsStateWithLifecycle()
     val micPermissionPermanentlyDenied by viewModel.micPermissionPermanentlyDenied.collectAsStateWithLifecycle()
     val hasContactsPermission by viewModel.hasContactsPermission.collectAsStateWithLifecycle()
@@ -195,6 +198,27 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted -> viewModel.onSmsPermissionResult(granted) }
+
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshAudioDevices(emitToastOnChange = false)
+        if (granted) {
+            viewModel.setAudioMode(AudioOutputMode.EARPHONE)
+        }
+    }
+
+    val onSelectAudioMode: (AudioOutputMode) -> Unit = { mode ->
+        if (mode == AudioOutputMode.EARPHONE &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !viewModel.hasBluetoothConnectPermission()
+        ) {
+            viewModel.setAudioMode(mode)
+            bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            viewModel.setAudioMode(mode)
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -340,6 +364,13 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        AudioModeSwitcherPill(
+                            routeState = audioRouteState,
+                            onSelectMode = onSelectAudioMode,
+                            onSelectManualMic = { viewModel.selectManualMicrophone(it) },
+                            onRefreshDevices = { viewModel.refreshAudioDevices(emitToastOnChange = true) }
+                        )
+
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -351,7 +382,11 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                         modifier = Modifier.fillMaxSize(),
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
-                                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                        ) {
                                             ArushiHeroStage(
                                                 assistantState = assistantState,
                                                 emotion = emotion,
@@ -482,6 +517,13 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         onOpenApiKey = { viewModel.openApiKeyDialog() }
                     )
 
+                    AudioModeSwitcherPill(
+                        routeState = audioRouteState,
+                        onSelectMode = onSelectAudioMode,
+                        onSelectManualMic = { viewModel.selectManualMicrophone(it) },
+                        onRefreshDevices = { viewModel.refreshAudioDevices(emitToastOnChange = true) }
+                    )
+
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -604,6 +646,15 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                 }
             }
         }
+
+        AudioRouteToastBanner(
+            toastEvent = audioRouteState.toastEvent,
+            onDismiss = { viewModel.dismissAudioToast(it) },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+        )
     }
 
     if (showShareMediaSheet) {
@@ -881,7 +932,7 @@ private fun ArushiHeroStage(
             }
 
             val liveOverlayText = when {
-                assistantState == AssistantState.SPEAKING && transcript.arushiSaid.isNotBlank() ->
+                transcript.arushiSaid.isNotBlank() && assistantState == AssistantState.SPEAKING ->
                     transcript.arushiSaid
                 transcript.userHeard.isNotBlank() && assistantState == AssistantState.LISTENING ->
                     "\"${transcript.userHeard}\""
@@ -897,9 +948,9 @@ private fun ArushiHeroStage(
 
             if (!liveOverlayText.isNullOrBlank()) {
                 Surface(
-                    color = ObsidianDeep.copy(alpha = 0.78f),
+                    color = ObsidianDeep.copy(alpha = 0.82f),
                     shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.75f))
+                    border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.78f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),

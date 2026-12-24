@@ -12,6 +12,7 @@ import com.example.audio.VoiceGateMode
 import com.example.audio.VoiceGateSnapshot
 import com.example.audio.VoiceProfile
 import com.example.data.ApiKeyRepository
+import com.example.data.AvatarCatalog
 import com.example.data.VoiceProfileRepository
 import com.example.data.memory.ArushiMemoryRepository
 import com.example.media.ArushiAttachment
@@ -135,7 +136,7 @@ class ArushiLiveManager(
     @Volatile
     private var lastKnownVoiceProfile: VoiceProfile? = null
     @Volatile
-    private var currentVoiceName: String = com.example.data.AvatarCatalog.DEFAULT_VOICE_NAME
+    private var currentVoiceName: String = AvatarCatalog.DEFAULT_VOICE_NAME
     @Volatile
     private var currentAvatarDisplayName: String = "Aarushi"
     @Volatile
@@ -162,7 +163,7 @@ class ArushiLiveManager(
     private val _transcript = MutableStateFlow(LiveTranscriptSnapshot())
     val transcript: StateFlow<LiveTranscriptSnapshot> = _transcript.asStateFlow()
 
-    private val _lastAction = MutableStateFlow<DeviceActionResult?>(null)
+    private val _lastAction = MutableStateFlow<DeviceActionResult?>((null))
     val lastAction: StateFlow<DeviceActionResult?> = _lastAction.asStateFlow()
 
     private val _voiceGateState = MutableStateFlow(VoiceGateSnapshot())
@@ -625,15 +626,16 @@ class ArushiLiveManager(
         playbackObserverJob?.cancel()
         playbackObserverJob = scope.launch {
             audioEngine.isPlayingAudio.collectLatest { playing ->
-                if (!sessionActive) return@collectLatest
                 if (playing) {
-                    if (_assistantState.value != AssistantState.SPEAKING) {
+                    if (_assistantState.value != AssistantState.SPEAKING &&
+                        _assistantState.value != AssistantState.CONNECTING
+                    ) {
                         _assistantState.value = AssistantState.SPEAKING
                         logger.log("STATE", "Assistant state -> SPEAKING")
                     }
                 } else if (_assistantState.value == AssistantState.SPEAKING) {
-                    _assistantState.value = AssistantState.LISTENING
-                    logger.log("STATE", "Audio playback ended; assistant state -> LISTENING")
+                    _assistantState.value = if (sessionActive) AssistantState.LISTENING else AssistantState.IDLE
+                    logger.log("STATE", "Audio playback ended; assistant state -> ${_assistantState.value}")
                 }
             }
         }
@@ -1121,17 +1123,15 @@ class ArushiLiveManager(
                         text("$hydratedPrompt\n\nUser: $promptLabel")
                     }
                 )
-                resp.text.orEmpty().ifBlank { "Understood." }
+                resp.text?.trim().orEmpty().ifBlank { "Done." }
             }
 
             val elapsed = (android.os.SystemClock.elapsedRealtime() - reqStart).coerceAtLeast(1L)
             _lastLatencyMs.value = elapsed
             logger.log("LATENCY", "Text reply received in ${elapsed}ms")
+            inferEmotionFromCue(reply, isUserInput = false)
             _transcript.value = LiveTranscriptSnapshot(userHeard = promptLabel, arushiSaid = reply)
-            memoryRepository.recordArushiResponse(
-                fullText = reply,
-                emotionName = _emotion.value.name.lowercase()
-            )
+            memoryRepository.recordArushiResponse(reply, _emotion.value.name.lowercase())
             memoryRepository.finalizeCurrentTurn()
         } catch (e: CancellationException) {
             throw e
@@ -1164,8 +1164,6 @@ class ArushiLiveManager(
         audioEngine.interruptAndClear()
         receiveJob?.cancel()
         receiveJob = null
-        playbackObserverJob?.cancel()
-        playbackObserverJob = null
 
         directClient?.close()
         directClient = null

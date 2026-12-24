@@ -56,11 +56,35 @@ class ArushiAudioEngine(
     private val trackLock = Any()
     private val currentEpoch = AtomicLong(0L)
     private val isRecording = AtomicBoolean(false)
+    private val recordSessionToken = AtomicLong(0L)
+
+    @Volatile
+    private var activeMicCallback: (suspend (ByteArray) -> Unit)? = null
 
     private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var recordJob: Job? = null
+    private var micRestartJob: Job? = null
+
+    val audioRouteManager: AudioRouteManager = AudioRouteManager(
+        context = context,
+        logger = logger,
+        onActiveRouteChanged = { _, _, shouldRestartMic ->
+            synchronized(trackLock) {
+                audioTrack?.let { track ->
+                    if (track.state == AudioTrack.STATE_INITIALIZED) {
+                        audioRouteManager.applyPreferredOutput(track)
+                    }
+                }
+            }
+            if (shouldRestartMic && isRecording.get() && activeMicCallback != null) {
+                restartMicrophoneCaptureForRouteChange()
+            }
+        }
+    )
+
+    val audioRouteState: StateFlow<AudioRouteState> = audioRouteManager.state
 
     private var audioTrack: AudioTrack? = null
     private var currentTrackSampleRate = DEFAULT_OUTPUT_SAMPLE_RATE
@@ -83,29 +107,39 @@ class ArushiAudioEngine(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun setAudioMode(mode: AudioOutputMode) {
+        audioRouteManager.setAudioMode(mode)
+    }
+
+    fun selectManualMicrophone(deviceId: Int?) {
+        audioRouteManager.selectManualMicrophone(deviceId)
+    }
+
+    fun refreshAudioDevices(emitToastOnChange: Boolean = false) {
+        audioRouteManager.refreshDevices(emitToastOnChange = emitToastOnChange, applyAndRestart = false)
+    }
+
+    fun dismissAudioToast(toastId: Long) {
+        audioRouteManager.dismissToast(toastId)
+    }
+
+    fun hasBluetoothConnectPermission(): Boolean = audioRouteManager.hasBluetoothConnectPermission()
+
     fun prepareOutputSystem(sampleRate: Int = DEFAULT_OUTPUT_SAMPLE_RATE) {
         synchronized(trackLock) {
-            routeAudioToSpeaker()
+            routeAudioToActiveMode()
             ensureAudioTrackLocked(sampleRate)
             startPlaybackConsumerLocked()
         }
     }
 
-    private fun routeAudioToSpeaker() {
+    private fun routeAudioToActiveMode() {
         try {
-            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (audioManager != null) {
-                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                @Suppress("DEPRECATION")
-                if (!audioManager.isWiredHeadsetOn && !audioManager.isBluetoothScoOn) {
-                    @Suppress("DEPRECATION")
-                    audioManager.isSpeakerphoneOn = true
-                }
-                logger.log(
-                    "AUDIO_OUTPUT",
-                    "AudioManager configured (mode=IN_COMMUNICATION, speaker=${audioManager.isSpeakerphoneOn})"
-                )
-            }
+            val (selectedIn, selectedOut) = audioRouteManager.applyActiveSystemRoute()
+            logger.log(
+                "AUDIO_OUTPUT",
+                "Audio route active (mode=${audioRouteState.value.mode.name}, mic=${selectedIn?.productName ?: audioRouteState.value.activeMicLabel}, out=${selectedOut?.productName ?: audioRouteState.value.activeOutputLabel})"
+            )
         } catch (e: Exception) {
             logger.log("AUDIO_OUTPUT", "Failed to configure AudioManager routing", isError = true, throwable = e)
         }
@@ -163,6 +197,7 @@ class ArushiAudioEngine(
         }
 
         track.setVolume(AudioTrack.getMaxVolume())
+        audioRouteManager.applyPreferredOutput(track)
         track.play()
         audioTrack = track
         currentTrackSampleRate = sampleRate
@@ -308,11 +343,33 @@ class ArushiAudioEngine(
             logger.log("MIC", "Microphone permission missing — cannot start capture", isError = true)
             return
         }
+        activeMicCallback = onAudioChunk
         if (isRecording.getAndSet(true)) {
             logger.log("MIC", "Microphone capture already active")
             return
         }
+        launchMicrophoneLoop(onAudioChunk)
+    }
 
+    private fun restartMicrophoneCaptureForRouteChange() {
+        val callback = activeMicCallback ?: return
+        micRestartJob?.cancel()
+        micRestartJob = engineScope.launch {
+            logger.log("MIC", "Restarting microphone stream to apply new audio device (${audioRouteState.value.activeMicLabel})")
+            val oldJob = recordJob
+            recordSessionToken.incrementAndGet()
+            oldJob?.cancel()
+            runCatching { oldJob?.join() }
+            delay(85)
+            if (isRecording.get() && activeMicCallback === callback) {
+                launchMicrophoneLoop(callback)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun launchMicrophoneLoop(onAudioChunk: suspend (ByteArray) -> Unit) {
+        val myToken = recordSessionToken.incrementAndGet()
         recordJob = engineScope.launch {
             val minBufferSize = AudioRecord.getMinBufferSize(
                 INPUT_SAMPLE_RATE,
@@ -325,18 +382,22 @@ class ArushiAudioEngine(
                 recorder = createAudioRecord(minBufferSize * 2)
                 if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                     logger.log("MIC", "AudioRecord failed to initialize", isError = true)
-                    isRecording.set(false)
+                    if (recordSessionToken.get() == myToken) {
+                        isRecording.set(false)
+                    }
                     return@launch
                 }
                 audioRecord = recorder
+                audioRouteManager.applyPreferredInput(recorder)
                 attachAudioEffects(recorder.audioSessionId)
 
                 recorder.startRecording()
-                logger.log("MIC", "Microphone started (16kHz, mono, 16-bit PCM, buffer=${minBufferSize * 2}B)")
+                val routedLabel = audioRouteState.value.activeMicLabel
+                logger.log("MIC", "Microphone started (16kHz, mono, 16-bit PCM, device=$routedLabel, buffer=${minBufferSize * 2}B)")
 
                 val readBuffer = ByteArray(CHUNK_BYTES)
                 var chunkIndex = 0L
-                while (isActive && isRecording.get()) {
+                while (isActive && isRecording.get() && recordSessionToken.get() == myToken) {
                     val bytesRead = recorder.read(readBuffer, 0, readBuffer.size)
                     if (bytesRead > 0) {
                         val chunk = readBuffer.copyOf(bytesRead)
@@ -354,10 +415,14 @@ class ArushiAudioEngine(
             } catch (e: Exception) {
                 logger.log("MIC", "Microphone capture error", isError = true, throwable = e)
             } finally {
-                _micLevel.value = 0f
                 releaseRecorder(recorder)
-                isRecording.set(false)
-                logger.log("MIC", "Microphone stopped")
+                if (recordSessionToken.get() == myToken) {
+                    _micLevel.value = 0f
+                    isRecording.set(false)
+                    logger.log("MIC", "Microphone stopped")
+                } else {
+                    logger.log("MIC", "Previous microphone stream released for route switch")
+                }
             }
         }
     }
@@ -420,6 +485,10 @@ class ArushiAudioEngine(
 
     fun stopMicrophoneCapture() {
         isRecording.set(false)
+        activeMicCallback = null
+        micRestartJob?.cancel()
+        micRestartJob = null
+        recordSessionToken.incrementAndGet()
         recordJob?.cancel()
         recordJob = null
         _micLevel.value = 0f
@@ -430,6 +499,7 @@ class ArushiAudioEngine(
         interruptAndClear()
         playbackJob?.cancel()
         playbackJob = null
+        audioRouteManager.release()
         synchronized(trackLock) {
             audioTrack?.let {
                 try {

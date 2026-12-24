@@ -124,56 +124,51 @@ private const val ARUSHI_FACE_SHADER_SRC = """
         half3 sampledLidSkin = half3(0.76, 0.60, 0.56);
 
         if (uEnableFaceAnim > 0.5) {
-            // 1. Anatomical Lip-Seam Parting (zero misaligned dot, zero nose distortion)
+            // 1. Strict Downward Lower-Lip Parting (upper lip & nose remain 100% locked)
             float2 relM = imgUv - uMouthCenter;
             relM.x *= imgAspect;
             float2 mLoc = float2(relM.x * c + relM.y * s, -relM.x * s + relM.y * c);
 
-            float jawRx = uMouthHalfW * (1.38 - uLipRound * 0.14);
-            float jawRy = uMouthHalfW * 0.86;
+            float jawRx = uMouthHalfW * (1.36 - uLipRound * 0.12);
+            float jawRy = uMouthHalfW * 0.92;
             float2 normM = float2(mLoc.x / max(jawRx, 0.01), mLoc.y / max(jawRy, 0.01));
             float distM2 = dot(normM, normM);
 
-            if (distM2 < 1.0 && uMouthOpen > 0.01) {
+            if (distM2 < 1.0 && uMouthOpen > 0.01 && mLoc.y >= -0.001) {
                 float dNorm = sqrt(distM2);
-                float falloff = smoothstep(1.0, 0.08, dNorm);
-                float horizSpan = clamp(1.0 - (mLoc.x / max(uMouthHalfW * 1.15, 0.01)) * (mLoc.x / max(uMouthHalfW * 1.15, 0.01)), 0.0, 1.0);
+                float falloff = smoothstep(1.0, 0.10, dNorm);
+                float horizSpan = clamp(1.0 - (mLoc.x / max(uMouthHalfW * 1.12, 0.01)) * (mLoc.x / max(uMouthHalfW * 1.12, 0.01)), 0.0, 1.0);
                 float horizCurve = pow(horizSpan, 0.72);
 
-                // Lower lip drops cleanly when speaking; upper edge shifts minimally so nose stays locked
-                float lowerShift = uMouthOpen * uMouthHalfW * 0.34 * falloff * horizCurve;
-                float upperShift = uMouthOpen * uMouthHalfW * 0.07 * falloff * horizCurve;
-
-                float dyDisp = 0.0;
-                if (mLoc.y >= 0.0) {
-                    dyDisp = -lowerShift * smoothstep(-0.002, uMouthHalfW * 0.25, mLoc.y);
-                } else {
-                    dyDisp = upperShift * smoothstep(-0.001, uMouthHalfW * 0.22, -mLoc.y);
-                }
-                float dxDisp = -mLoc.x * (uLipRound * 0.08 * falloff * uMouthOpen);
+                // Strictly displace lower lip downward when speaking; upper lip & nose have zero displacement
+                float lowerShift = uMouthOpen * uMouthHalfW * 0.36 * falloff * horizCurve;
+                float dyDisp = -lowerShift * smoothstep(0.0, uMouthHalfW * 0.24, max(mLoc.y, 0.0));
+                float dxDisp = -mLoc.x * (uLipRound * 0.06 * falloff * uMouthOpen) * smoothstep(0.0, uMouthHalfW * 0.18, max(mLoc.y, 0.0));
 
                 float2 worldDisp = float2(dxDisp * c - dyDisp * s, dxDisp * s + dyDisp * c);
                 worldDisp.x /= imgAspect;
                 sampleImgUv += worldDisp;
 
-                // Almond-shaped inner lip slit tapered to 0 at corners
+                // Almond-shaped inner lip opening expanding strictly downward from mLoc.y = 0
                 float slitSpan = uMouthHalfW * (0.94 - uLipRound * 0.12);
-                if (abs(mLoc.x) < slitSpan) {
+                if (abs(mLoc.x) < slitSpan && mLoc.y >= 0.0) {
                     float cornerFactor = pow(clamp(1.0 - (mLoc.x / slitSpan) * (mLoc.x / slitSpan), 0.0, 1.0), 0.85);
-                    float halfGap = uMouthOpen * uMouthHalfW * 0.22 * cornerFactor;
-                    float shiftedY = mLoc.y - uMouthOpen * uMouthHalfW * 0.04;
-                    if (halfGap > 0.0012 && abs(shiftedY) < halfGap * 1.25) {
-                        cavityAlpha = smoothstep(halfGap * 1.15, halfGap * 0.30, abs(shiftedY)) * cornerFactor * smoothstep(0.05, 0.26, uMouthOpen);
-                        float teethBand = smoothstep(halfGap * 0.65, 0.0, abs(shiftedY + halfGap * 0.42));
-                        teethFactor = teethBand * smoothstep(0.28, 0.75, uMouthOpen) * 0.36;
+                    float openGap = uMouthOpen * uMouthHalfW * 0.34 * cornerFactor;
+                    if (openGap > 0.0014 && mLoc.y < openGap * 1.15) {
+                        float topEdge = smoothstep(0.0, max(openGap * 0.16, 0.0006), mLoc.y);
+                        float botEdge = smoothstep(openGap * 1.10, openGap * 0.70, mLoc.y);
+                        cavityAlpha = topEdge * botEdge * cornerFactor * smoothstep(0.04, 0.22, uMouthOpen);
+                        float teethTop = smoothstep(openGap * 0.06, openGap * 0.18, mLoc.y);
+                        float teethBot = smoothstep(openGap * 0.44, openGap * 0.24, mLoc.y);
+                        teethFactor = teethTop * teethBot * smoothstep(0.28, 0.75, uMouthOpen) * 0.34;
                     }
                 }
             }
 
-            // 2. Real-Skin-Sampled Eye Blinking (smooth descending eyelid + crisp lash curve)
+            // 2. Natural Skin-Sampled Eye Blinking (smooth descending eyelid + arched eyelash sweep)
             if (uBlink > 0.015) {
-                float eyeRx = uMouthHalfW * 0.72;
-                float eyeRy = uMouthHalfW * 0.34;
+                float eyeRx = uMouthHalfW * 0.84;
+                float eyeRy = uMouthHalfW * 0.40;
                 for (int i = 0; i < 2; i++) {
                     float2 eCenter = (i == 0) ? uLeftEye : uRightEye;
                     float2 eRel = imgUv - eCenter;
@@ -182,24 +177,28 @@ private const val ARUSHI_FACE_SHADER_SRC = """
                     float2 eNorm = float2(eLoc.x / max(eyeRx, 0.01), eLoc.y / max(eyeRy, 0.01));
                     float eDist2 = dot(eNorm, eNorm);
 
-                    if (eDist2 < 1.05) {
-                        float eyeMask = smoothstep(1.02, 0.45, sqrt(eDist2));
-                        float lidBottomY = mix(-eyeRy * 1.05, eyeRy * 0.58, uBlink);
+                    if (eDist2 < 1.08) {
+                        float eyeMask = smoothstep(1.04, 0.42, sqrt(eDist2));
+                        float xNorm = clamp(eLoc.x / max(eyeRx, 0.01), -1.0, 1.0);
+                        float lashArch = (1.0 - xNorm * xNorm) * eyeRy * 0.28 * uBlink;
+                        float lidBottomY = mix(-eyeRy * 1.05, eyeRy * 0.56, uBlink) + lashArch;
 
                         if (eLoc.y < lidBottomY) {
                             float insideLid = smoothstep(lidBottomY + eyeRy * 0.14, lidBottomY - eyeRy * 0.16, eLoc.y);
-                            lidCover = max(lidCover, eyeMask * insideLid * smoothstep(0.04, 0.28, uBlink));
+                            lidCover = max(lidCover, eyeMask * insideLid * smoothstep(0.04, 0.26, uBlink));
 
-                            // Sample authentic upper eyelid skin tone just above this eye
-                            float2 upOff = float2(s * eyeRy * 1.45 / imgAspect, -c * eyeRy * 1.45);
-                            float2 skinCoord = (eCenter + upOff) * dispSize + cropOffset;
-                            sampledLidSkin = content.eval(clamp(skinCoord, float2(1.0), boxSize - float2(1.0))).rgb;
+                            // Blend clean eyelid + under-eye skin tones so dark lash/brow never tints the lid
+                            float2 upOff = float2(s * eyeRy * 1.25 / imgAspect, -c * eyeRy * 1.25);
+                            float2 lowOff = float2(-s * eyeRy * 1.35 / imgAspect, c * eyeRy * 1.35);
+                            half3 topSkin = content.eval(clamp((eCenter + upOff) * dispSize + cropOffset, float2(1.0), boxSize - float2(1.0))).rgb;
+                            half3 underSkin = content.eval(clamp((eCenter + lowOff) * dispSize + cropOffset, float2(1.0), boxSize - float2(1.0))).rgb;
+                            sampledLidSkin = mix(topSkin, underSkin, half(0.45));
                         }
 
-                        // Subtle crisp lash line along closing lid edge
+                        // Graceful curved eyelash fringe along the closing lid edge
                         float lashDist = abs(eLoc.y - lidBottomY);
-                        float lashBand = smoothstep(eyeRy * 0.16, 0.0, lashDist) * smoothstep(1.0, 0.25, abs(eLoc.x) / eyeRx);
-                        lashLine = max(lashLine, lashBand * uBlink * 0.65);
+                        float lashBand = smoothstep(eyeRy * 0.18, 0.0, lashDist) * smoothstep(1.0, 0.20, abs(xNorm));
+                        lashLine = max(lashLine, lashBand * smoothstep(0.06, 0.35, uBlink) * 0.72);
                     }
                 }
             }
@@ -326,10 +325,10 @@ fun ArushiLivePortrait(
     }
     val lipRound = ((sin(timeSec * 9.2f) + 1f) * 0.5f) * if (mouthOpen > 0.05f) 0.72f else 0f
 
-    val blinkPhase = timeSec % 4.1f
-    val blinkAmount = if (blinkPhase in 3.84f..4.04f) {
-        val norm = (blinkPhase - 3.84f) / 0.20f
-        sin(norm * PI).toFloat().pow(1.3f)
+    val periodicBlinkPhase = timeSec % 3.1f
+    val blinkAmount = if (periodicBlinkPhase in 2.84f..3.06f) {
+        val norm = (periodicBlinkPhase - 2.84f) / 0.22f
+        sin(norm * PI).toFloat().pow(1.25f)
     } else {
         0f
     }
@@ -394,6 +393,13 @@ fun ArushiLivePortrait(
         }
     }
 
+    val activeDrawableRes = when (targetPose) {
+        ArushiPortraitPose.SHY -> selectedAvatar.shyRes ?: selectedAvatar.previewRes
+        ArushiPortraitPose.ANGRY -> selectedAvatar.angryRes ?: selectedAvatar.previewRes
+        ArushiPortraitPose.NORMAL -> selectedAvatar.previewRes
+    }
+    val activePainter = painterResource(id = activeDrawableRes)
+
     val shouldAnimateLandmarks = customization.faceAnimationEnabled && !isCustomPhoto && selectedAvatar.supportsFacialShader
     val imgWidthPx: Float
     val imgHeightPx: Float
@@ -401,6 +407,9 @@ fun ArushiLivePortrait(
     if (isCustomPhoto && loadedCustom != null) {
         imgWidthPx = loadedCustom.width.toFloat().coerceAtLeast(1f)
         imgHeightPx = loadedCustom.height.toFloat().coerceAtLeast(1f)
+    } else if (activePainter.intrinsicSize.width > 1f && activePainter.intrinsicSize.height > 1f) {
+        imgWidthPx = activePainter.intrinsicSize.width
+        imgHeightPx = activePainter.intrinsicSize.height
     } else {
         imgWidthPx = 1024f
         imgHeightPx = 1024f
@@ -618,7 +627,7 @@ private fun FallbackFacialArticulationOverlay(
             rotate(degrees = tiltDeg, pivot = mouthPos) {
                 drawOval(
                     color = Color(0xFF3A0E16).copy(alpha = (0.35f + mouthOpen * 0.40f).coerceIn(0f, 0.78f)),
-                    topLeft = Offset(mouthPos.x - mw / 2f, mouthPos.y - mh / 2f),
+                    topLeft = Offset(mouthPos.x - mw / 2f, mouthPos.y),
                     size = Size(mw, mh)
                 )
             }

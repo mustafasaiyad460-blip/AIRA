@@ -13,6 +13,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.actions.AndroidDeviceActions
 import com.example.actions.DeviceActionResult
 import com.example.audio.ArushiAudioEngine
+import com.example.audio.AudioOutputMode
+import com.example.audio.AudioRouteState
 import com.example.audio.FrameFeatures
 import com.example.audio.PipelineLogEntry
 import com.example.audio.PipelineLogger
@@ -108,6 +110,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     val isSendingText: StateFlow<Boolean> = liveManager.isSendingText
     val micLevel: StateFlow<Float> = audioEngine.micLevel
     val speakerLevel: StateFlow<Float> = audioEngine.speakerLevel
+    val audioRouteState: StateFlow<AudioRouteState> = audioEngine.audioRouteState
     val pipelineLogs: StateFlow<List<PipelineLogEntry>> = logger.logs
 
     val customization: StateFlow<CompanionCustomizationPrefs> =
@@ -258,6 +261,24 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             logger.log("API_KEY", "Cleared saved Gemini API key")
         }
     }
+
+    fun setAudioMode(mode: AudioOutputMode) {
+        audioEngine.setAudioMode(mode)
+    }
+
+    fun selectManualMicrophone(deviceId: Int?) {
+        audioEngine.selectManualMicrophone(deviceId)
+    }
+
+    fun dismissAudioToast(toastId: Long) {
+        audioEngine.dismissAudioToast(toastId)
+    }
+
+    fun refreshAudioDevices(emitToastOnChange: Boolean = true) {
+        audioEngine.refreshAudioDevices(emitToastOnChange = emitToastOnChange)
+    }
+
+    fun hasBluetoothConnectPermission(): Boolean = audioEngine.hasBluetoothConnectPermission()
 
     fun sendTextMessage(rawText: String) {
         val cleaned = rawText.trim()
@@ -438,6 +459,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             _needsWhatsAppAutoSendPrompt.value = false
         }
         _isBackgroundRestricted.value = checkBackgroundRestricted()
+        audioEngine.refreshAudioDevices(emitToastOnChange = false)
     }
 
     fun onMicPermissionResult(granted: Boolean, permanentlyDenied: Boolean = false) {

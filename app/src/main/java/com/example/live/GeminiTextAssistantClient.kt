@@ -40,7 +40,7 @@ class GeminiTextAssistantClient(
 
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     suspend fun generateReplyWithTools(
@@ -123,7 +123,7 @@ class GeminiTextAssistantClient(
             val candidateContent = root["candidates"]?.jsonArray
                 ?.firstOrNull()?.jsonObject
                 ?.get("content")?.jsonObject
-                ?: throw IllegalStateException("Empty response from Gemini.")
+                ?: return@withContext "I got an empty response. Please try again."
 
             conversationContents.add(candidateContent)
 
@@ -140,10 +140,7 @@ class GeminiTextAssistantClient(
                 val replyText = parts.mapNotNull { el ->
                     (el as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
                 }.joinToString("\n").trim()
-                if (replyText.isNotEmpty()) {
-                    return@withContext replyText
-                }
-                return@withContext "Done."
+                return@withContext replyText.ifBlank { "Done." }
             }
 
             val responseParts = buildJsonArray {

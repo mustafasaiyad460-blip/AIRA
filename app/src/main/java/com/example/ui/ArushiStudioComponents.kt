@@ -1065,36 +1065,14 @@ fun ArushiAlertBannerStrip(
         }
 
         AnimatedVisibility(visible = !errorMessage.isNullOrBlank(), enter = fadeIn(), exit = fadeOut()) {
-            Surface(
-                color = CrimsonError.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, CrimsonError.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = CrimsonError,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFFECACA),
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onOpenApiKey) {
-                        Text("Key", color = LavenderGlow)
-                    }
-                }
-            }
+            AlertCardRow(
+                icon = Icons.Rounded.ErrorOutline,
+                accent = CrimsonError,
+                text = errorMessage.orEmpty(),
+                ctaLabel = "Fix Key",
+                onCta = onOpenApiKey,
+                testTag = "fix_error_api_key_button"
+            )
         }
     }
 }
