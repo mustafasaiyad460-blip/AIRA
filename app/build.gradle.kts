@@ -17,7 +17,7 @@ android {
     minSdk = 24
     targetSdk = 36
     val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.takeIf { it > 0 }
-    versionCode = ciRunNumber ?: 1
+    versionCode = (ciRunNumber ?: 1) + 100
     versionName = if (ciRunNumber != null) "1.0.$ciRunNumber" else "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -46,6 +46,7 @@ android {
       isDebuggable = false
       isCrunchPngs = false
       isMinifyEnabled = false
+      isShrinkResources = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

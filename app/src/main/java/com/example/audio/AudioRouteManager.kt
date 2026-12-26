@@ -495,10 +495,13 @@ class AudioRouteManager(
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_USB_HEADSET,
             AudioDeviceInfo.TYPE_USB_DEVICE -> true
             else -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    device.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                ) {
+                    true
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                         device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
                         device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE)
@@ -602,11 +605,15 @@ class AudioRouteManager(
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> {
                 if (hasFriendlyName) "$product (Wired)" else "Wired Headphones"
             }
-            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> {
+            AudioDeviceInfo.TYPE_USB_DEVICE -> {
                 if (hasFriendlyName) "$product (USB)" else if (isInput) "USB Headset Mic" else "USB Audio"
             }
             else -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    device.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                ) {
+                    if (hasFriendlyName) "$product (USB)" else if (isInput) "USB Headset Mic" else "USB Audio"
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                 ) {
                     if (hasFriendlyName) "$product (BLE)" else if (isInput) "Bluetooth LE Mic" else "Bluetooth LE Headset"

@@ -47,10 +47,11 @@ class ArushiAssistActivity : ComponentActivity() {
                     isOverlayShown = false
                     scope.launch {
                         delay(190)
-                        finish()
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+                            finish()
                         } else {
+                            finish()
                             @Suppress("DEPRECATION")
                             overridePendingTransition(0, 0)
                         }

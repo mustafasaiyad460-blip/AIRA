@@ -62,7 +62,7 @@ jobs:
 
       - name: Decode and validate release keystore
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -81,10 +81,10 @@ jobs:
           fi
 
           KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 --decode > "$KEYSTORE_FILE"
 
           if [ ! -s "$KEYSTORE_FILE" ]; then
-            echo "::error::Decoded keystore file is empty. Check ANDROID_KEYSTORE_BASE64."
+            echo "::error::Decoded keystore file is empty. Check ANDROID_KEYSTORE_BASE64 (or KEYSTORE_BASE64)."
             exit 1
           fi
 
@@ -99,7 +99,8 @@ jobs:
 
           # Match the protected release signingConfig alias ('upload') in app/build.gradle.kts
           # without altering the underlying private key or certificate fingerprint.
-          if [ "$KEY_ALIAS" != "upload" ]; then
+          # Use case-insensitive check because PKCS12 aliases are case-insensitive.
+          if [ "${KEY_ALIAS,,}" != "upload" ]; then
             echo "Mapping temporary keystore alias '${KEY_ALIAS}' -> 'upload' for Gradle signingConfig..."
             "$KEYTOOL_BIN" -changealias \
               -keystore "$KEYSTORE_FILE" \
@@ -119,7 +120,8 @@ jobs:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          echo "Building Release APK versionName=1.0.${GITHUB_RUN_NUMBER} (versionCode=${GITHUB_RUN_NUMBER})"
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
+          echo "Building Release APK versionName=1.0.${GITHUB_RUN_NUMBER} (versionCode=${VERSION_CODE})"
           chmod +x ./gradlew
           ./gradlew :app:assembleRelease --stacktrace --no-daemon
 
@@ -194,7 +196,6 @@ jobs:
 
       - name: Publish signed APK to GitHub Releases
         id: publish_release
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           ASSET_PATH: ${{ steps.prepare_asset.outputs.asset_path }}
@@ -203,32 +204,31 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v gh >/dev/null 2>&1; then
-            echo "::warning::GitHub CLI (gh) is not available."
+            echo "::error::GitHub CLI (gh) is not available."
             exit 1
           fi
 
-          if [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]; then
-            RELEASE_TAG="v1.0.${GITHUB_RUN_NUMBER}-r${GITHUB_RUN_ATTEMPT}"
-          else
-            RELEASE_TAG="v1.0.${GITHUB_RUN_NUMBER}"
-          fi
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
+          RELEASE_TAG="v1.0.${GITHUB_RUN_NUMBER}"
           RELEASE_TITLE="Release v1.0.${GITHUB_RUN_NUMBER}"
           RELEASE_NOTES="$(printf '%s\n' \
             "Signed Release APK built automatically by GitHub Actions." \
             "" \
             "- **Version Name:** \`1.0.${GITHUB_RUN_NUMBER}\`" \
-            "- **Version Code:** \`${GITHUB_RUN_NUMBER}\`" \
+            "- **Version Code:** \`${VERSION_CODE}\`" \
             "- **Source Commit SHA:** \`${GITHUB_SHA}\`" \
             "- **Signing:** Permanent release keystore (installs cleanly as an update over previous builds signed with the same key)." \
             "${CERT_SHA256:+- **Signer SHA-256:** \`${CERT_SHA256}\`}")"
 
-          if ! gh release create "$RELEASE_TAG" "$ASSET_PATH" \
-            --target "$GITHUB_SHA" \
-            --title "$RELEASE_TITLE" \
-            --notes "$RELEASE_NOTES" \
-            --latest; then
-            echo "::warning::GitHub Release creation failed for tag '${RELEASE_TAG}'. Download 'app-release-apk' from workflow Artifacts instead."
-            exit 1
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release '${RELEASE_TAG}' already exists; uploading updated asset with --clobber..."
+            gh release upload "$RELEASE_TAG" "$ASSET_PATH" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$ASSET_PATH" \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES" \
+              --latest
           fi
 
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
@@ -249,13 +249,14 @@ jobs:
           CERT_SHA256: ${{ steps.verify_apk.outputs.cert_sha256 }}
         run: |
           set -euo pipefail
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
           if [ "${RELEASE_OUTCOME}" = "success" ] && [ -n "${RELEASE_TAG:-}" ]; then
             RELEASE_URL="$(gh release view "${RELEASE_TAG}" --json url --jq '.url')"
             {
               echo "### Signed Release APK Published"
               echo ""
               echo "- **Release Tag:** \`${RELEASE_TAG}\`"
-              echo "- **Version:** \`1.0.${GITHUB_RUN_NUMBER}\` (code \`${GITHUB_RUN_NUMBER}\`)"
+              echo "- **Version:** \`1.0.${GITHUB_RUN_NUMBER}\` (code \`${VERSION_CODE}\`)"
               echo "- **APK Asset:** \`${ASSET_NAME}\`"
               echo "- **GitHub Release:** ${RELEASE_URL}"
               if [ -n "${CERT_SHA256:-}" ]; then
@@ -268,7 +269,7 @@ jobs:
             {
               echo "### Signed Release APK Built (Release Publishing Failed)"
               echo ""
-              echo "- **Version:** \`1.0.${GITHUB_RUN_NUMBER}\` (code \`${GITHUB_RUN_NUMBER}\`)"
+              echo "- **Version:** \`1.0.${GITHUB_RUN_NUMBER}\` (code \`${VERSION_CODE}\`)"
               echo "- **Backup Artifact:** Download \`app-release-apk\` from this workflow run's Artifacts section."
             } >> "$GITHUB_STEP_SUMMARY"
           fi

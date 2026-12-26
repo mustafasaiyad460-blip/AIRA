@@ -25,6 +25,7 @@ import com.example.media.AttachmentKind
 import com.example.ui.ArushiEmotion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -113,6 +114,9 @@ class ArushiOverlayController(
     @Volatile
     private var pendingAutoSendScreen = false
 
+    private var sessionStartJob: Job? = null
+    private var sessionStopJob: Job? = null
+
     init {
         scope.launch {
             liveManager.assistantState.collect { state ->
@@ -154,7 +158,9 @@ class ArushiOverlayController(
             return
         }
 
-        scope.launch {
+        sessionStartJob?.cancel()
+        sessionStartJob = scope.launch {
+            sessionStopJob?.join()
             liveManager.startSession(useForegroundService = false)
         }
     }
@@ -312,7 +318,7 @@ class ArushiOverlayController(
         onAfterLaunch()
     }
 
-    fun onOverlayHidden() {
+    private fun clearOverlayTransientState() {
         _isQuickMenuOpen.value = false
         pendingAutoSendScreen = false
         _shareScreenEnabled.value = false
@@ -320,13 +326,25 @@ class ArushiOverlayController(
         _overlayNotice.value = null
         latestScreenBitmap = null
         _capturedScreenAvailable.value = false
-        scope.launch {
+    }
+
+    fun onOverlayHidden() {
+        clearOverlayTransientState()
+        sessionStartJob?.cancel()
+        sessionStartJob = null
+        val previousStop = sessionStopJob
+        sessionStopJob = scope.launch {
+            previousStop?.join()
             liveManager.stopSession()
         }
     }
 
     fun release() {
-        onOverlayHidden()
+        clearOverlayTransientState()
+        sessionStartJob?.cancel()
+        sessionStartJob = null
+        sessionStopJob?.cancel()
+        sessionStopJob = null
         liveManager.release()
         scope.cancel()
     }
