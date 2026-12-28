@@ -234,6 +234,10 @@ class ArushiAudioEngine(
             for (chunk in playbackChannel) {
                 if (chunk.epoch != currentEpoch.get()) {
                     logger.log("AUDIO_QUEUE", "Skipped stale chunk from interrupted turn (epoch=${chunk.epoch})")
+                    if (playbackChannel.isEmpty) {
+                        _speakerLevel.value = 0f
+                        _isPlayingAudio.value = false
+                    }
                     continue
                 }
                 try {
@@ -248,9 +252,10 @@ class ArushiAudioEngine(
                         )
                     }
 
-                    // Write in ~25ms sub-frames so speakerLevel tracks every syllable in real time for lip-sync
+                    // Write in ~25ms sub-frames with WRITE_NON_BLOCKING so interruptAndClear() never deadlocks
                     val subFrameBytes = ((chunk.sampleRate / 40) * 2).coerceAtLeast(512)
                     var offset = 0
+                    var zeroWriteRetries = 0
                     while (offset < chunk.pcmBytes.size && chunk.epoch == currentEpoch.get()) {
                         val sliceEnd = (offset + subFrameBytes).coerceAtMost(chunk.pcmBytes.size)
                         val frameLen = sliceEnd - offset
@@ -259,13 +264,22 @@ class ArushiAudioEngine(
                             chunk.pcmBytes,
                             offset,
                             frameLen,
-                            AudioTrack.WRITE_BLOCKING
+                            AudioTrack.WRITE_NON_BLOCKING
                         )
                         if (written < 0) {
                             logger.log("AUDIO_PLAYBACK", "AudioTrack.write error code=$written", isError = true)
                             break
+                        } else if (written == 0) {
+                            zeroWriteRetries++
+                            if (zeroWriteRetries > 120) {
+                                logger.log("AUDIO_PLAYBACK", "AudioTrack buffer stalled; dropping remainder of chunk", isError = true)
+                                break
+                            }
+                            delay(6)
+                        } else {
+                            zeroWriteRetries = 0
+                            offset += written
                         }
-                        offset += written
                     }
                     chunksPlayed++
                     if (chunk.label == "diagnostic_440hz") {

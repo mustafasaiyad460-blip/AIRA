@@ -674,7 +674,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
 
             val stepFrames = mutableListOf<FrameFeatures>()
             var stepFinished = false
-            val requiredFramesPerStep = 65
+            val requiredFramesPerStep = 80
             _voiceEnrollmentState.value = _voiceEnrollmentState.value.copy(
                 isRecordingStep = true,
                 isTestingVoice = false,
@@ -684,7 +684,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
 
             audioEngine.startMicrophoneCapture { pcmBytes ->
                 if (!_voiceEnrollmentState.value.isRecordingStep) return@startMicrophoneCapture
-                val extracted = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.006f)
+                val extracted = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.008f)
                 if (extracted.isNotEmpty()) {
                     var completedSnapshot: List<FrameFeatures>? = null
                     synchronized(stepFrames) {
@@ -801,7 +801,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
 
             audioEngine.startMicrophoneCapture { pcmBytes ->
                 if (!_voiceEnrollmentState.value.isTestingVoice) return@startMicrophoneCapture
-                val frames = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.006f)
+                val frames = VoiceprintEngine.extractVoicedFrames(pcmBytes, minEnergyThreshold = 0.008f)
                 if (frames.isEmpty()) {
                     silentChunkStreak++
                     if (silentChunkStreak >= 2 && window.isNotEmpty()) {

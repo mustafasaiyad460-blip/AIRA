@@ -329,6 +329,8 @@ class DirectGeminiLiveClient(
     fun sendAudioPcm16k(pcmBytes: ByteArray): Boolean {
         val ws = activeWebSocket ?: return false
         if (!isOpenAndReady.get()) return false
+        // Guard against slow network backlog causing delayed/stalled voice turns
+        if (ws.queueSize() > 262_144L) return false
 
         val encoded = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
         val payload = if (activeModelName.contains("3.1")) {
@@ -523,10 +525,10 @@ class DirectGeminiLiveClient(
                     put("realtimeInputConfig", buildJsonObject {
                         put("automaticActivityDetection", buildJsonObject {
                             put("disabled", JsonPrimitive(false))
-                            put("startOfSpeechSensitivity", JsonPrimitive("START_SENSITIVITY_HIGH"))
+                            put("startOfSpeechSensitivity", JsonPrimitive("START_SENSITIVITY_LOW"))
                             put("endOfSpeechSensitivity", JsonPrimitive("END_SENSITIVITY_HIGH"))
-                            put("prefixPaddingMs", JsonPrimitive(100))
-                            put("silenceDurationMs", JsonPrimitive(320))
+                            put("prefixPaddingMs", JsonPrimitive(150))
+                            put("silenceDurationMs", JsonPrimitive(550))
                         })
                     })
                 }

@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -411,6 +412,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 onCloseCamera = { viewModel.stopCamera() },
                                                 onSelectEmotion = { viewModel.setEmotionPreview(it) },
                                                 onOpenAvatarStudio = { showAvatarStudioSheet = true },
+                                                onOpenVoiceId = { showVoiceIdSheet = true },
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             Box(
@@ -563,6 +565,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                         onCloseCamera = { viewModel.stopCamera() },
                                         onSelectEmotion = { viewModel.setEmotionPreview(it) },
                                         onOpenAvatarStudio = { showAvatarStudioSheet = true },
+                                        onOpenVoiceId = { showVoiceIdSheet = true },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(1.12f)
@@ -825,6 +828,7 @@ private fun ArushiHeroStage(
     onCloseCamera: () -> Unit,
     onSelectEmotion: (ArushiEmotion) -> Unit,
     onOpenAvatarStudio: () -> Unit,
+    onOpenVoiceId: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -870,12 +874,65 @@ private fun ArushiHeroStage(
             )
 
             Surface(
+                color = ObsidianDeep.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        voiceGateState.mode == VoiceGateMode.BLOCKED_OTHER_SPEAKER -> CrimsonError.copy(alpha = 0.85f)
+                        voiceGateState.lockEnabled -> EmeraldOnline.copy(alpha = 0.8f)
+                        else -> AmberConnecting.copy(alpha = 0.8f)
+                    }
+                ),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenVoiceId)
+                    .testTag("hero_voice_lock_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (voiceGateState.lockEnabled) Icons.Rounded.VerifiedUser else Icons.Rounded.Lock,
+                        contentDescription = if (voiceGateState.lockEnabled) {
+                            "Voice Lock enabled, tap to manage"
+                        } else {
+                            "Voice Lock off, tap to enable Only My Voice"
+                        },
+                        tint = when {
+                            voiceGateState.mode == VoiceGateMode.BLOCKED_OTHER_SPEAKER -> CrimsonError
+                            voiceGateState.lockEnabled -> EmeraldOnline
+                            else -> AmberConnecting
+                        },
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = when {
+                            !voiceGateState.lockEnabled -> "Voice Lock OFF"
+                            voiceGateState.mode == VoiceGateMode.BLOCKED_OTHER_SPEAKER ->
+                                "Blocked (${voiceGateState.blockedSpeechBursts})"
+                            voiceGateState.mode == VoiceGateMode.AWAITING_CONFIRMATION -> "Confirm Voice"
+                            else -> "My Voice ON"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextPrimary
+                    )
+                }
+            }
+
+            Surface(
                 color = ObsidianDeep.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.78f)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(12.dp)
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(50))
                     .clickable(onClick = onOpenAvatarStudio)
                     .testTag("hero_customize_avatar_button")

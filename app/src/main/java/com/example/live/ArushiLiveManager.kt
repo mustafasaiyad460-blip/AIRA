@@ -51,6 +51,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -127,6 +128,7 @@ class ArushiLiveManager(
     private var directClient: DirectGeminiLiveClient? = null
     private var receiveJob: Job? = null
     private var playbackObserverJob: Job? = null
+    private var replyWatchdogJob: Job? = null
     private var sessionActive = false
     private val userTurnBuffer = StringBuilder()
     @Volatile
@@ -294,9 +296,10 @@ class ArushiLiveManager(
             val gate = RealtimeVoiceGate(voiceProfile)
             activeVoiceGate = gate
             _voiceGateState.value = gate.initialSnapshot()
+            val threshPct = (com.example.audio.VoiceprintEngine.effectiveThreshold(voiceProfile) * 100).toInt()
             logger.log(
                 "VOICE_LOCK",
-                "Crowd Shield active (strictness=${voiceProfile.strictness.name}, requireConfirm=${voiceProfile.requireStartConfirmation})"
+                "Crowd Shield active (strictness=${voiceProfile.strictness.name}, threshold=$threshPct%, requireConfirm=${voiceProfile.requireStartConfirmation})"
             )
         } else {
             activeVoiceGate = null
@@ -392,10 +395,13 @@ class ArushiLiveManager(
             }
 
             override fun onInterrupted() {
+                if (!sessionActive) return
                 logger.log("LIVE_RX", "Interruption signal received -> clearing output audio queue")
+                cancelReplyWatchdog()
                 audioEngine.interruptAndClear()
                 arushiIsReplying = false
                 awaitingFirstReplyAudio = false
+                activeVoiceGate?.resetBurstBuffers()
                 memoryRepository.finalizeCurrentTurn()
                 if (sessionActive) {
                     _assistantState.value = AssistantState.LISTENING
@@ -403,15 +409,19 @@ class ArushiLiveManager(
             }
 
             override fun onInputTranscription(text: String) {
+                if (!sessionActive) return
                 handleIncomingUserTranscript(text)
             }
 
             override fun onOutputTranscription(text: String) {
+                if (!sessionActive) return
                 handleIncomingArushiTranscript(text)
             }
 
             override fun onAudioChunk(pcmBytes: ByteArray, mimeType: String) {
+                if (!sessionActive) return
                 if (mimeType.startsWith("audio/", ignoreCase = true) && pcmBytes.isNotEmpty()) {
+                    cancelReplyWatchdog()
                     recordFirstReplyLatencyIfAwaiting("voice")
                     audioEngine.enqueuePcmChunk(pcmBytes, mimeType, label = "gemini_audio")
                 }
@@ -424,21 +434,29 @@ class ArushiLiveManager(
             override fun onTurnComplete(turnComplete: Boolean, generationComplete: Boolean) {
                 logger.log("LIVE_RX", "Turn flags: turnComplete=$turnComplete, generationComplete=$generationComplete")
                 if (turnComplete) {
+                    cancelReplyWatchdog()
                     arushiIsReplying = false
                     awaitingFirstReplyAudio = false
                     userTurnBuffer.clear()
                     memoryRepository.finalizeCurrentTurn()
+                    if (sessionActive && !audioEngine.isPlayingAudio.value && _assistantState.value == AssistantState.SPEAKING) {
+                        _assistantState.value = AssistantState.LISTENING
+                    }
                 }
             }
 
             override fun onToolCalls(calls: List<DirectFunctionCall>) {
+                if (!sessionActive) return
                 logger.log("LIVE_TOOL", "Received ${calls.size} tool call(s)")
-                val responses = calls.map { call ->
-                    val payload = executeToolByName(call.name, call.args)
-                    DirectFunctionResponse(id = call.id, name = call.name, response = payload)
-                }
-                if (!client.sendToolResponses(responses)) {
-                    logger.log("LIVE_TOOL", "Failed sending tool responses over WebSocket", isError = true)
+                // Run tool execution off the OkHttp reader thread so incoming audio/frames never stall
+                scope.launch {
+                    val responses = calls.map { call ->
+                        val payload = executeToolByName(call.name, call.args)
+                        DirectFunctionResponse(id = call.id, name = call.name, response = payload)
+                    }
+                    if (sessionActive && !client.sendToolResponses(responses)) {
+                        logger.log("LIVE_TOOL", "Failed sending tool responses over WebSocket", isError = true)
+                    }
                 }
             }
 
@@ -496,11 +514,33 @@ class ArushiLiveManager(
     private fun markTurnStartForLatency() {
         turnStartLatencyMs = android.os.SystemClock.elapsedRealtime()
         awaitingFirstReplyAudio = true
+        replyWatchdogJob?.cancel()
+        replyWatchdogJob = scope.launch {
+            delay(9_000L)
+            if (sessionActive && (awaitingFirstReplyAudio || arushiIsReplying)) {
+                awaitingFirstReplyAudio = false
+                if (!audioEngine.isPlayingAudio.value) {
+                    arushiIsReplying = false
+                    userTurnBuffer.clear()
+                    activeVoiceGate?.resetBurstBuffers()
+                    if (_assistantState.value == AssistantState.SPEAKING) {
+                        _assistantState.value = AssistantState.LISTENING
+                    }
+                    logger.log("WATCHDOG", "No reply arrived within 9s -> reset turn state to prevent hang", isError = false)
+                }
+            }
+        }
+    }
+
+    private fun cancelReplyWatchdog() {
+        replyWatchdogJob?.cancel()
+        replyWatchdogJob = null
     }
 
     private fun recordFirstReplyLatencyIfAwaiting(channel: String) {
         if (!awaitingFirstReplyAudio || turnStartLatencyMs <= 0L) return
         awaitingFirstReplyAudio = false
+        cancelReplyWatchdog()
         val elapsed = (android.os.SystemClock.elapsedRealtime() - turnStartLatencyMs).coerceAtLeast(1L)
         _lastLatencyMs.value = elapsed
         logger.log("LATENCY", "First $channel reply arrived in ${elapsed}ms")
@@ -536,8 +576,9 @@ class ArushiLiveManager(
             return ok
         }
 
-        val arushiSpeaking = _assistantState.value == AssistantState.SPEAKING
-        val (decision, snapshot) = gate.processChunk(pcmBytes, arushiSpeaking)
+        // Protect both the thinking/generating window and active playback from nearby voices
+        val arushiBusyReplying = arushiIsReplying || awaitingFirstReplyAudio || _assistantState.value == AssistantState.SPEAKING
+        val (decision, snapshot) = gate.processChunk(pcmBytes, arushiBusyReplying)
         _voiceGateState.value = snapshot
 
         return when (decision) {
@@ -550,7 +591,10 @@ class ArushiLiveManager(
                 }
                 var allOk = true
                 for (chunk in decision.chunks) {
-                    if (!sendPcm(chunk)) allOk = false
+                    if (!sendPcm(chunk)) {
+                        allOk = false
+                        break
+                    }
                 }
                 if (allOk && (chunkIndex == 0L || chunkIndex % 40L == 0L)) {
                     logger.log(
@@ -564,11 +608,14 @@ class ArushiLiveManager(
                 markTurnStartForLatency()
                 logger.log(
                     "VOICE_LOCK",
-                    "Owner finished -> flushing clean silence for fast reply"
+                    "Owner turn ended -> flushing clean silence (${decision.silenceChunks.size} chunks) for reliable reply"
                 )
                 var allOk = true
                 for (silence in decision.silenceChunks) {
-                    if (!sendPcm(silence)) allOk = false
+                    if (!sendPcm(silence)) {
+                        allOk = false
+                        break
+                    }
                 }
                 allOk
             }
@@ -756,10 +803,14 @@ class ArushiLiveManager(
     }
 
     private fun handleServerContent(contentMsg: LiveServerContent) {
+        if (!sessionActive) return
         if (contentMsg.interrupted) {
             logger.log("LIVE_RX", "Gemini interruption signal received -> clearing output audio queue")
+            cancelReplyWatchdog()
             audioEngine.interruptAndClear()
             arushiIsReplying = false
+            awaitingFirstReplyAudio = false
+            activeVoiceGate?.resetBurstBuffers()
             memoryRepository.finalizeCurrentTurn()
             if (sessionActive) {
                 _assistantState.value = AssistantState.LISTENING
@@ -782,6 +833,7 @@ class ArushiLiveManager(
                     val mime = part.mimeType
                     val bytes = part.inlineData
                     if (mime.startsWith("audio/", ignoreCase = true) && bytes.isNotEmpty()) {
+                        cancelReplyWatchdog()
                         recordFirstReplyLatencyIfAwaiting("voice")
                         audioEngine.enqueuePcmChunk(bytes, mime, label = "gemini_audio")
                     }
@@ -805,9 +857,14 @@ class ArushiLiveManager(
                 "Turn flags: turnComplete=${contentMsg.turnComplete}, generationComplete=${contentMsg.generationComplete}"
             )
             if (contentMsg.turnComplete) {
+                cancelReplyWatchdog()
                 arushiIsReplying = false
+                awaitingFirstReplyAudio = false
                 userTurnBuffer.clear()
                 memoryRepository.finalizeCurrentTurn()
+                if (sessionActive && !audioEngine.isPlayingAudio.value && _assistantState.value == AssistantState.SPEAKING) {
+                    _assistantState.value = AssistantState.LISTENING
+                }
             }
         }
     }
@@ -1154,6 +1211,8 @@ class ArushiLiveManager(
     private suspend fun stopSessionInternal(nextState: AssistantState) {
         sessionActive = false
         arushiIsReplying = false
+        awaitingFirstReplyAudio = false
+        cancelReplyWatchdog()
         activeVoiceGate = null
         val profile = lastKnownVoiceProfile
         _voiceGateState.value = VoiceGateSnapshot(
@@ -1189,6 +1248,8 @@ class ArushiLiveManager(
     fun release() {
         sessionActive = false
         arushiIsReplying = false
+        awaitingFirstReplyAudio = false
+        cancelReplyWatchdog()
         activeVoiceGate = null
         userTurnBuffer.clear()
         memoryRepository.finalizeCurrentTurn()
