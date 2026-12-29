@@ -9,9 +9,13 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-release-apk:
-    name: Build Signed Release APK
+    name: Build & Publish Signed Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -26,41 +30,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Verify Java environment
-        run: |
-          set -euo pipefail
-          java -version
-          echo "JAVA_HOME=${JAVA_HOME:-}"
-
-          JAVA_VER_LINE="$(java -version 2>&1 | head -n 1 || true)"
-          RAW_VER="$(printf '%s\n' "$JAVA_VER_LINE" | sed -nE 's/.*version "([0-9]+(\.[0-9]+)*).*".*/\1/p')"
-          if [ -z "$RAW_VER" ]; then
-            echo "::error::Failed to detect Java version from output: $JAVA_VER_LINE"
-            exit 1
-          fi
-
-          MAJOR_VER="${RAW_VER%%.*}"
-          if [ "$MAJOR_VER" = "1" ]; then
-            MAJOR_VER="$(printf '%s' "$RAW_VER" | cut -d. -f2)"
-          fi
-
-          if ! [[ "$MAJOR_VER" =~ ^[0-9]+$ ]]; then
-            echo "::error::Unable to parse Java major version from: $RAW_VER"
-            exit 1
-          fi
-
-          echo "Detected Java major version: $MAJOR_VER"
-          if [ "$MAJOR_VER" -lt 17 ]; then
-            echo "::error::Java 17 or newer is required, but detected Java $MAJOR_VER."
-            exit 1
-          fi
-
-      - name: Set up Gradle
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
 
-      - name: Decode and validate release keystore
+      - name: Decode & validate permanent release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -80,11 +55,11 @@ jobs:
             exit 1
           fi
 
-          KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+          KEYSTORE_FILE="${RUNNER_TEMP}/release-keystore.jks"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 --decode > "$KEYSTORE_FILE"
 
           if [ ! -s "$KEYSTORE_FILE" ]; then
-            echo "::error::Decoded keystore file is empty. Check ANDROID_KEYSTORE_BASE64 (or KEYSTORE_BASE64)."
+            echo "::error::Decoded keystore file is empty. Re-check ANDROID_KEYSTORE_BASE64."
             exit 1
           fi
 
@@ -93,15 +68,14 @@ jobs:
             -keystore "$KEYSTORE_FILE" \
             -storepass "$KEYSTORE_PASSWORD" \
             -alias "$KEY_ALIAS" >/dev/null || {
-              echo "::error::Failed to verify keystore alias '${KEY_ALIAS}' with KEYSTORE_PASSWORD."
+              echo "::error::Cannot open keystore alias '${KEY_ALIAS}' with KEYSTORE_PASSWORD."
               exit 1
             }
 
-          # Match the protected release signingConfig alias ('upload') in app/build.gradle.kts
-          # without altering the underlying private key or certificate fingerprint.
-          # Use case-insensitive check because PKCS12 aliases are case-insensitive.
+          # Match the protected signingConfig alias ('upload') in app/build.gradle.kts
+          # without altering the certificate fingerprint or private key.
           if [ "${KEY_ALIAS,,}" != "upload" ]; then
-            echo "Mapping temporary keystore alias '${KEY_ALIAS}' -> 'upload' for Gradle signingConfig..."
+            echo "Mapping temporary alias '${KEY_ALIAS}' -> 'upload' for Gradle release signingConfig..."
             "$KEYTOOL_BIN" -changealias \
               -keystore "$KEYSTORE_FILE" \
               -storepass "$KEYSTORE_PASSWORD" \
@@ -110,37 +84,37 @@ jobs:
               -keypass "$KEY_PASSWORD"
           fi
 
-          echo "Release keystore decoded and validated."
+          echo "KEYSTORE_FILE=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+          echo "Permanent release keystore decoded and verified."
 
       - name: Build signed Release APK
         env:
-          KEYSTORE_PATH: ${{ runner.temp }}/my-upload-key.jks
+          KEYSTORE_PATH: ${{ env.KEYSTORE_FILE }}
           STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: upload
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
-          echo "Building Release APK versionName=1.0.${GITHUB_RUN_NUMBER} (versionCode=${VERSION_CODE})"
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "Building signed Release APK: versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}"
           chmod +x ./gradlew
           ./gradlew :app:assembleRelease --stacktrace --no-daemon
 
-      - name: Verify signed Release APK
+      - name: Verify APK signature & extract SHA-256
         id: verify_apk
         run: |
           set -euo pipefail
-          EXPECTED_APK="app/build/outputs/apk/release/app-release.apk"
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
 
-          if [ ! -f "$EXPECTED_APK" ] || [ ! -s "$EXPECTED_APK" ]; then
-            echo "::error::Expected signed release APK does not exist or is empty at $EXPECTED_APK"
-            if [ -d "app/build/outputs/apk" ]; then
-              find app/build/outputs/apk -type f -name '*.apk' -print || true
-            fi
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::Signed release APK not found at $APK_PATH"
+            find app/build/outputs/apk -type f -name '*.apk' -print || true
             exit 1
           fi
 
-          APK_SIZE="$(wc -c < "$EXPECTED_APK")"
-          echo "Found release APK: $EXPECTED_APK (${APK_SIZE} bytes)"
+          echo "APK size: $(wc -c < "$APK_PATH") bytes"
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           APKSIGNER=""
@@ -149,15 +123,13 @@ jobs:
           fi
 
           if [ -n "$APKSIGNER" ]; then
-            VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$EXPECTED_APK")"
+            VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
             echo "$VERIFY_OUT"
             CERT_SHA256="$(printf '%s\n' "$VERIFY_OUT" | sed -nE 's/.*certificate SHA-256 digest: ([0-9a-fA-F:]+).*/\1/p' | head -n 1)"
-            if [ -n "$CERT_SHA256" ]; then
-              echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
-            fi
+            [ -n "$CERT_SHA256" ] && echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::apksigner not found in ANDROID_HOME; falling back to keytool certificate check."
-            "${JAVA_HOME:+${JAVA_HOME}/bin/}keytool" -printcert -jarfile "$EXPECTED_APK" | head -n 20 || true
+            echo "::warning::apksigner not found; checking certificate with keytool."
+            "${JAVA_HOME:+${JAVA_HOME}/bin/}keytool" -printcert -jarfile "$APK_PATH" | head -n 20 || true
           fi
 
       - name: Upload signed Release APK artifact
@@ -168,60 +140,43 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Prepare APK release asset
-        id: prepare_asset
-        run: |
-          set -euo pipefail
-          EXPECTED_APK="app/build/outputs/apk/release/app-release.apk"
-          REPO_NAME="${GITHUB_REPOSITORY#*/}"
-          SAFE_REPO="$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/-+/-/g; s/^[.-]+//; s/[.-]+$//')"
-          if [ -z "$SAFE_REPO" ]; then
-            SAFE_REPO="arushi"
-          fi
-
-          ASSET_DIR="$(mktemp -d "${RUNNER_TEMP}/apk-release-XXXXXX")"
-          ASSET_NAME="${SAFE_REPO}-v1.0.${GITHUB_RUN_NUMBER}.apk"
-          ASSET_PATH="${ASSET_DIR}/${ASSET_NAME}"
-
-          cp "$EXPECTED_APK" "$ASSET_PATH"
-
-          if [ ! -f "$ASSET_PATH" ] || [ ! -s "$ASSET_PATH" ]; then
-            echo "::error::Failed to prepare valid .apk release asset at $ASSET_PATH"
-            exit 1
-          fi
-
-          echo "asset_path=${ASSET_PATH}" >> "$GITHUB_OUTPUT"
-          echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Prepared release asset: ${ASSET_NAME}"
-
-      - name: Publish signed APK to GitHub Releases
+      - name: Publish signed Release APK to GitHub Releases
         id: publish_release
         env:
           GH_TOKEN: ${{ github.token }}
-          ASSET_PATH: ${{ steps.prepare_asset.outputs.asset_path }}
-          ASSET_NAME: ${{ steps.prepare_asset.outputs.asset_name }}
           CERT_SHA256: ${{ steps.verify_apk.outputs.cert_sha256 }}
         run: |
           set -euo pipefail
-          if ! command -v gh >/dev/null 2>&1; then
-            echo "::error::GitHub CLI (gh) is not available."
+          command -v gh >/dev/null 2>&1 || {
+            echo "::error::GitHub CLI (gh) is unavailable."
             exit 1
-          fi
+          }
 
           VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
-          RELEASE_TAG="v1.0.${GITHUB_RUN_NUMBER}"
-          RELEASE_TITLE="Release v1.0.${GITHUB_RUN_NUMBER}"
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          RELEASE_TAG="v${VERSION_NAME}"
+          RELEASE_TITLE="Release v${VERSION_NAME}"
+
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          SAFE_REPO="$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/-+/-/g; s/^[.-]+//; s/[.-]+$//')"
+          [ -z "$SAFE_REPO" ] && SAFE_REPO="arushi"
+
+          ASSET_DIR="$(mktemp -d "${RUNNER_TEMP}/release-apk-XXXXXX")"
+          ASSET_NAME="${SAFE_REPO}-v${VERSION_NAME}.apk"
+          ASSET_PATH="${ASSET_DIR}/${ASSET_NAME}"
+          cp "app/build/outputs/apk/release/app-release.apk" "$ASSET_PATH"
+
           RELEASE_NOTES="$(printf '%s\n' \
             "Signed Release APK built automatically by GitHub Actions." \
             "" \
-            "- **Version Name:** \`1.0.${GITHUB_RUN_NUMBER}\`" \
+            "- **Version Name:** \`${VERSION_NAME}\`" \
             "- **Version Code:** \`${VERSION_CODE}\`" \
-            "- **Source Commit SHA:** \`${GITHUB_SHA}\`" \
-            "- **Signing:** Permanent release keystore (installs cleanly as an update over previous builds signed with the same key)." \
+            "- **Package ID:** \`com.aistudio.arushivoice.kpxmzw\`" \
+            "- **Commit:** \`${GITHUB_SHA}\`" \
+            "- **Updates:** Signed with your permanent release keystore so future builds update cleanly without uninstalling." \
             "${CERT_SHA256:+- **Signer SHA-256:** \`${CERT_SHA256}\`}")"
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "Release '${RELEASE_TAG}' already exists; uploading updated asset with --clobber..."
             gh release upload "$RELEASE_TAG" "$ASSET_PATH" --clobber
           else
             gh release create "$RELEASE_TAG" "$ASSET_PATH" \
@@ -231,45 +186,19 @@ jobs:
               --latest
           fi
 
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "release_title=${RELEASE_TITLE}" >> "$GITHUB_OUTPUT"
+          RELEASE_URL="$(gh release view "$RELEASE_TAG" --json url --jq '.url')"
+          {
+            echo "### Signed Release APK Published"
+            echo ""
+            echo "- **Release Tag:** \`${RELEASE_TAG}\`"
+            echo "- **Version:** \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`)"
+            echo "- **APK File:** \`${ASSET_NAME}\`"
+            echo "- **Download:** ${RELEASE_URL}"
+            if [ -n "${CERT_SHA256:-}" ]; then
+              echo "- **Signer SHA-256:** \`${CERT_SHA256}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary keystore
         if: always()
-        run: rm -f "${RUNNER_TEMP}/my-upload-key.jks"
-
-      - name: Report APK release summary
-        if: ${{ always() && steps.upload_artifact.outcome == 'success' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_OUTCOME: ${{ steps.publish_release.outcome }}
-          RELEASE_TAG: ${{ steps.publish_release.outputs.release_tag }}
-          RELEASE_TITLE: ${{ steps.publish_release.outputs.release_title }}
-          ASSET_NAME: ${{ steps.prepare_asset.outputs.asset_name }}
-          CERT_SHA256: ${{ steps.verify_apk.outputs.cert_sha256 }}
-        run: |
-          set -euo pipefail
-          VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
-          if [ "${RELEASE_OUTCOME}" = "success" ] && [ -n "${RELEASE_TAG:-}" ]; then
-            RELEASE_URL="$(gh release view "${RELEASE_TAG}" --json url --jq '.url')"
-            {
-              echo "### Signed Release APK Published"
-              echo ""
-              echo "- **Release Tag:** \`${RELEASE_TAG}\`"
-              echo "- **Version:** \`1.0.${GITHUB_RUN_NUMBER}\` (code \`${VERSION_CODE}\`)"
-              echo "- **APK Asset:** \`${ASSET_NAME}\`"
-              echo "- **GitHub Release:** ${RELEASE_URL}"
-              if [ -n "${CERT_SHA256:-}" ]; then
-                echo "- **Signer SHA-256:** \`${CERT_SHA256}\`"
-              fi
-              echo ""
-              echo "Download the signed APK from **Assets** on the Release page above (or from the \`app-release-apk\` artifact)."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            {
-              echo "### Signed Release APK Built (Release Publishing Failed)"
-              echo ""
-              echo "- **Version:** \`1.0.${GITHUB_RUN_NUMBER}\` (code \`${VERSION_CODE}\`)"
-              echo "- **Backup Artifact:** Download \`app-release-apk\` from this workflow run's Artifacts section."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: rm -f "${RUNNER_TEMP}/release-keystore.jks"
