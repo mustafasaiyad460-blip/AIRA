@@ -92,6 +92,7 @@ class ArushiOverlayController(
     val speakerLevel: StateFlow<Float> = audioEngine.speakerLevel
     val isMicMuted: StateFlow<Boolean> = audioEngine.isMicMuted
     val audioRouteState: StateFlow<AudioRouteState> = audioEngine.audioRouteState
+    val isSendingText: StateFlow<Boolean> = liveManager.isSendingText
 
     private val _hasMicPermission = MutableStateFlow(checkMicPermission())
     val hasMicPermission: StateFlow<Boolean> = _hasMicPermission.asStateFlow()
@@ -99,11 +100,17 @@ class ArushiOverlayController(
     private val _capturedScreenAvailable = MutableStateFlow(false)
     val capturedScreenAvailable: StateFlow<Boolean> = _capturedScreenAvailable.asStateFlow()
 
+    private val _assistScreenText = MutableStateFlow<String?>(null)
+    val assistScreenText: StateFlow<String?> = _assistScreenText.asStateFlow()
+
     private val _shareScreenEnabled = MutableStateFlow(false)
     val shareScreenEnabled: StateFlow<Boolean> = _shareScreenEnabled.asStateFlow()
 
     private val _screenSentForCurrentShow = MutableStateFlow(false)
     val screenSentForCurrentShow: StateFlow<Boolean> = _screenSentForCurrentShow.asStateFlow()
+
+    private val _isTypeModeOpen = MutableStateFlow(false)
+    val isTypeModeOpen: StateFlow<Boolean> = _isTypeModeOpen.asStateFlow()
 
     private val _isQuickMenuOpen = MutableStateFlow(false)
     val isQuickMenuOpen: StateFlow<Boolean> = _isQuickMenuOpen.asStateFlow()
@@ -192,13 +199,23 @@ class ArushiOverlayController(
         }
     }
 
+    fun onAssistContextReceived(screenText: String?) {
+        val cleaned = screenText?.trim()?.take(2500)?.takeIf { it.isNotEmpty() }
+        _assistScreenText.value = cleaned
+        if (cleaned != null) {
+            logger.log("OVERLAY", "Assist screen text received (${cleaned.length} chars)")
+        }
+    }
+
     fun toggleShareScreen() {
+        val hasContext = _capturedScreenAvailable.value || !_assistScreenText.value.isNullOrBlank()
         val next = !_shareScreenEnabled.value
         _shareScreenEnabled.value = next
         _isQuickMenuOpen.value = false
         if (next) {
-            if (!_capturedScreenAvailable.value) {
-                _overlayNotice.value = "Screen preview unavailable. Enable 'Use screenshot' in Android Digital assistant settings."
+            if (!hasContext) {
+                _shareScreenEnabled.value = false
+                _overlayNotice.value = "No screen context received. Enable 'Use text from screen' or 'Use screenshot' in Default assistant settings."
                 return
             }
             triggerShareScreenNow()
@@ -209,18 +226,36 @@ class ArushiOverlayController(
 
     fun triggerShareScreenNow() {
         _isQuickMenuOpen.value = false
-        if (!_capturedScreenAvailable.value) {
-            _overlayNotice.value = "Screen preview unavailable. Enable 'Use screenshot' in Default assistant settings."
+        val hasScreenshot = _capturedScreenAvailable.value && latestScreenBitmap != null
+        val screenText = _assistScreenText.value
+        if (!hasScreenshot && screenText.isNullOrBlank()) {
+            _overlayNotice.value = "Enable screen context or screenshot in Default assistant settings."
             return
         }
         _shareScreenEnabled.value = true
-        if (assistantState.value == AssistantState.LISTENING || assistantState.value == AssistantState.SPEAKING) {
-            scope.launch {
-                sendCapturedScreenInternal(customQuestion = "Look at my current screen and help me understand what's on it or answer my question.")
+        if (hasScreenshot) {
+            if (assistantState.value == AssistantState.LISTENING || assistantState.value == AssistantState.SPEAKING) {
+                scope.launch {
+                    val prompt = if (!screenText.isNullOrBlank()) {
+                        "Look at my current screen and this visible text to help answer my question:\n$screenText"
+                    } else {
+                        "Look at my current screen and help me understand what's on it or answer my question."
+                    }
+                    sendCapturedScreenInternal(customQuestion = prompt)
+                }
+            } else {
+                pendingAutoSendScreen = true
+                _overlayNotice.value = "Screen ready — sharing as soon as Arushi connects."
             }
-        } else {
-            pendingAutoSendScreen = true
-            _overlayNotice.value = "Screen ready — sending as soon as Arushi connects."
+        } else if (!screenText.isNullOrBlank()) {
+            scope.launch {
+                _screenSentForCurrentShow.value = true
+                _overlayNotice.value = "Shared screen text with Arushi"
+                liveManager.sendTypedChatMessage(
+                    text = "Here is text from the screen I'm currently viewing. Briefly summarize or be ready to answer about it:\n$screenText",
+                    attachment = null
+                )
+            }
         }
     }
 
@@ -280,6 +315,28 @@ class ArushiOverlayController(
         }
     }
 
+    fun toggleTypeMode() {
+        val next = !_isTypeModeOpen.value
+        _isTypeModeOpen.value = next
+        _isQuickMenuOpen.value = false
+        if (next) {
+            _overlayNotice.value = null
+        }
+    }
+
+    fun closeTypeMode() {
+        _isTypeModeOpen.value = false
+    }
+
+    fun sendTypedPrompt(rawText: String) {
+        val cleaned = rawText.trim()
+        if (cleaned.isEmpty()) return
+        _overlayNotice.value = null
+        scope.launch {
+            liveManager.sendTypedChatMessage(text = cleaned, attachment = null)
+        }
+    }
+
     fun toggleQuickMenu() {
         _isQuickMenuOpen.value = !_isQuickMenuOpen.value
     }
@@ -320,12 +377,14 @@ class ArushiOverlayController(
 
     private fun clearOverlayTransientState() {
         _isQuickMenuOpen.value = false
+        _isTypeModeOpen.value = false
         pendingAutoSendScreen = false
         _shareScreenEnabled.value = false
         _screenSentForCurrentShow.value = false
         _overlayNotice.value = null
         latestScreenBitmap = null
         _capturedScreenAvailable.value = false
+        _assistScreenText.value = null
     }
 
     fun onOverlayHidden() {

@@ -97,7 +97,7 @@
         </service>
 
         <service
-            android:name=".assistant.ArushiVoiceInteractionService"
+            android:name="com.example.assistant.ArushiVoiceInteractionService"
             android:exported="true"
             android:label="@string/assistant_service_label"
             android:permission="android.permission.BIND_VOICE_INTERACTION">
@@ -110,16 +110,26 @@
         </service>
 
         <service
-            android:name=".assistant.ArushiVoiceInteractionSessionService"
+            android:name="com.example.assistant.ArushiVoiceInteractionSessionService"
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
+        <service
+            android:name="com.example.assistant.ArushiRecognitionService"
+            android:exported="true"
+            android:label="@string/assistant_service_label">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+
         <activity
-            android:name=".assistant.ArushiAssistActivity"
+            android:name="com.example.assistant.ArushiAssistActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
             android:noHistory="true"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Arushi.TransparentAssist">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
