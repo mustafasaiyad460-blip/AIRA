@@ -11,6 +11,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +65,7 @@ class ArushiAudioEngine(
     private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    private var gainControl: AutomaticGainControl? = null
     private var recordJob: Job? = null
     private var micRestartJob: Job? = null
 
@@ -103,12 +105,26 @@ class ArushiAudioEngine(
     private val _isMicMuted = MutableStateFlow(false)
     val isMicMuted: StateFlow<Boolean> = _isMicMuted.asStateFlow()
 
+    private val _isHalfDuplexPaused = MutableStateFlow(false)
+    val isHalfDuplexPaused: StateFlow<Boolean> = _isHalfDuplexPaused.asStateFlow()
+
     fun setMicrophoneMuted(muted: Boolean) {
         _isMicMuted.value = muted
         if (muted) {
             _micLevel.value = 0f
         }
-        logger.log("MIC", if (muted) "Microphone muted (overlay)" else "Microphone unmuted (overlay)")
+        logger.log("MIC", if (muted) "Microphone muted" else "Microphone unmuted")
+    }
+
+    fun setHalfDuplexPaused(paused: Boolean) {
+        val changed = _isHalfDuplexPaused.value != paused
+        _isHalfDuplexPaused.value = paused
+        if (paused) {
+            _micLevel.value = 0f
+        }
+        if (changed) {
+            logger.log("HALF_DUPLEX", if (paused) "Mic paused (speaking/thinking/standby)" else "Mic resumed (listening)")
+        }
     }
 
     fun toggleMicrophoneMuted(): Boolean {
@@ -432,7 +448,7 @@ class ArushiAudioEngine(
                 while (isActive && isRecording.get() && recordSessionToken.get() == myToken) {
                     val bytesRead = recorder.read(readBuffer, 0, readBuffer.size)
                     if (bytesRead > 0) {
-                        if (_isMicMuted.value) {
+                        if (_isMicMuted.value || _isHalfDuplexPaused.value) {
                             _micLevel.value = 0f
                             continue
                         }
@@ -496,8 +512,12 @@ class ArushiAudioEngine(
                 noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
                 logger.log("MIC_FX", "NoiseSuppressor enabled=${noiseSuppressor?.enabled}")
             }
+            if (AutomaticGainControl.isAvailable()) {
+                gainControl = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                logger.log("MIC_FX", "AutomaticGainControl enabled=${gainControl?.enabled}")
+            }
         } catch (e: Exception) {
-            logger.log("MIC_FX", "Could not attach AEC/NS audio effects", isError = true, throwable = e)
+            logger.log("MIC_FX", "Could not attach AEC/NS/AGC audio effects", isError = true, throwable = e)
         }
     }
 
@@ -507,6 +527,8 @@ class ArushiAudioEngine(
             echoCanceler = null
             noiseSuppressor?.release()
             noiseSuppressor = null
+            gainControl?.release()
+            gainControl = null
             recorder?.let {
                 if (it.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     it.stop()

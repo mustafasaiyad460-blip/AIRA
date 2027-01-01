@@ -40,6 +40,8 @@ class ArushiMemoryRepository(context: Context) {
         facts.firstOrNull { it.factKey == "last_left_off" }?.factValue?.takeIf { it.isNotBlank() }
     }
 
+    fun getActiveSessionId(): String = activeSessionId
+
     fun startNewSession(): String {
         val id = newSessionId()
         activeSessionId = id
@@ -47,6 +49,16 @@ class ArushiMemoryRepository(context: Context) {
         activeArushiMessageId = null
         lastStreamPersistMs = 0L
         return id
+    }
+
+    fun resumeSession(sessionId: String): String {
+        val cleaned = sessionId.trim()
+        if (cleaned.isEmpty()) return activeSessionId
+        activeSessionId = cleaned
+        activeUserMessageId = null
+        activeArushiMessageId = null
+        lastStreamPersistMs = 0L
+        return cleaned
     }
 
     fun recordUserUtterance(fullText: String) {

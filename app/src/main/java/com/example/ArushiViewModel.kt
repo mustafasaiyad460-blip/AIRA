@@ -23,8 +23,12 @@ import com.example.audio.VoiceLockStrictness
 import com.example.audio.VoiceProfile
 import com.example.audio.VoiceprintEngine
 import com.example.data.ApiKeyRepository
+import com.example.data.AvatarCatalog
+import com.example.data.AvatarWardrobeRepository
+import com.example.data.AvatarWardrobeSnapshot
 import com.example.data.CompanionCustomizationPrefs
 import com.example.data.VoiceProfileRepository
+import com.example.data.WardrobeLook
 import com.example.data.memory.ArushiMemoryRepository
 import com.example.data.memory.ConversationMessageEntity
 import com.example.data.memory.MemoryFactEntity
@@ -32,8 +36,11 @@ import com.example.live.ArushiLiveManager
 import com.example.live.AssistantState
 import com.example.live.LiveTranscriptSnapshot
 import com.example.media.ArushiAttachment
+import com.example.media.AvatarGenerationResult
+import com.example.media.AvatarImageGenerator
 import com.example.media.DocumentAttachmentProcessor
 import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +48,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+data class PendingChatHandoff(
+    val sessionId: String? = null,
+    val draftText: String? = null,
+    val openChat: Boolean = false,
+    val token: Long = System.nanoTime()
+)
 
 data class VoiceEnrollmentUiState(
     val currentStep: Int = 0,
@@ -60,6 +76,8 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val apiKeyRepository = ApiKeyRepository(application)
     private val memoryRepository = ArushiMemoryRepository(application)
     private val voiceProfileRepository = VoiceProfileRepository(application)
+    private val wardrobeRepository = AvatarWardrobeRepository(application)
+    private val avatarImageGenerator = AvatarImageGenerator(application, logger)
 
     private val _needsContactsPrompt = MutableStateFlow(false)
     val needsContactsPrompt: StateFlow<Boolean> = _needsContactsPrompt.asStateFlow()
@@ -126,6 +144,19 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = null
         )
+
+    val wardrobeState: StateFlow<AvatarWardrobeSnapshot> = wardrobeRepository.snapshot
+
+    private val _isGeneratingAvatar = MutableStateFlow(false)
+    val isGeneratingAvatar: StateFlow<Boolean> = _isGeneratingAvatar.asStateFlow()
+
+    private val _avatarGenerationNotice = MutableStateFlow<String?>(null)
+    val avatarGenerationNotice: StateFlow<String?> = _avatarGenerationNotice.asStateFlow()
+
+    private val _pendingHandoff = MutableStateFlow<PendingChatHandoff?>(null)
+    val pendingHandoff: StateFlow<PendingChatHandoff?> = _pendingHandoff.asStateFlow()
+
+    private var avatarGenerationJob: Job? = null
 
     private val _voiceEnrollmentState = MutableStateFlow(VoiceEnrollmentUiState())
     val voiceEnrollmentState: StateFlow<VoiceEnrollmentUiState> = _voiceEnrollmentState.asStateFlow()
@@ -227,6 +258,178 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+        viewModelScope.launch {
+            apiKeyRepository.customizationFlow.collect { prefs ->
+                if (prefs.selectedAvatarId == AvatarCatalog.CUSTOM_PHOTO_ID && !prefs.customAvatarPath.isNullOrBlank()) {
+                    val match = wardrobeRepository.findLookByPath(prefs.customAvatarPath)
+                    wardrobeRepository.markActiveLook(match?.id)
+                } else {
+                    wardrobeRepository.markActiveLook(null)
+                }
+            }
+        }
+
+        // Hook Gemini update_avatar function-calling tool so generation runs asynchronously without blocking chat
+        liveManager.onUpdateAvatarRequested = { stylePrompt, mood ->
+            handleUpdateAvatarToolRequest(stylePrompt, mood)
+        }
+    }
+
+    private fun handleUpdateAvatarToolRequest(
+        stylePrompt: String,
+        mood: String
+    ): kotlinx.serialization.json.JsonObject {
+        val cleaned = stylePrompt.trim()
+        if (cleaned.isEmpty()) {
+            return buildJsonObject {
+                put("status", "failed")
+                put("message", "No style description provided.")
+            }
+        }
+        val currentSnapshot = wardrobeRepository.snapshot.value
+        if (!currentSnapshot.canGenerateToday) {
+            val limitMsg = "Arre, aaj ke 5 naye avatar looks ka limit poora ho gaya! Purane saved looks me se koi choose kar lo, ya kal naya try karte hain."
+            _avatarGenerationNotice.value = limitMsg
+            viewModelScope.launch {
+                liveManager.appendInCharacterSystemMessage(limitMsg)
+            }
+            return buildJsonObject {
+                put("status", "limit_reached")
+                put("remaining_today", 0)
+                put("message", "Daily limit of ${AvatarWardrobeRepository.DAILY_GENERATION_LIMIT} generated looks reached. Reply warmly telling the user they can switch back to any saved look in the Wardrobe or try again tomorrow.")
+            }
+        }
+        if (_isGeneratingAvatar.value) {
+            return buildJsonObject {
+                put("status", "busy")
+                put("message", "Already generating a new look right now. Let the user know warmly to wait just a moment.")
+            }
+        }
+        startAsyncAvatarGeneration(cleaned, mood)
+        val remainingAfter = (currentSnapshot.remainingToday - 1).coerceAtLeast(0)
+        return buildJsonObject {
+            put("status", "started")
+            put("style_prompt", cleaned)
+            put("mood", mood)
+            put("remaining_after_success", remainingAfter)
+            put("message", "Avatar generation started in background! Reply warmly in character right now without waiting.")
+        }
+    }
+
+    fun generateAvatarFromPrompt(stylePrompt: String, mood: String = emotion.value.name.lowercase()) {
+        val cleaned = stylePrompt.trim()
+        if (cleaned.isEmpty()) return
+        if (_savedApiKey.value.isBlank() && !hasFirebaseConfig) {
+            _showApiKeyDialog.value = true
+            return
+        }
+        viewModelScope.launch {
+            if (!wardrobeRepository.canGenerateToday()) {
+                val limitMsg = "Today's 5 AI look limit is complete! Switch to any saved look below or try again tomorrow."
+                _avatarGenerationNotice.value = limitMsg
+                liveManager.appendInCharacterSystemMessage(
+                    "Aaj ke 5 naye avatar looks ka quota poora ho gaya! Neeche wardrobe se koi saved look try kar lo, ya kal naya banayenge."
+                )
+                return@launch
+            }
+            if (_isGeneratingAvatar.value) return@launch
+            startAsyncAvatarGeneration(cleaned, mood)
+        }
+    }
+
+    private fun startAsyncAvatarGeneration(stylePrompt: String, mood: String) {
+        avatarGenerationJob?.cancel()
+        avatarGenerationJob = viewModelScope.launch {
+            _isGeneratingAvatar.value = true
+            _avatarGenerationNotice.value = null
+            logger.log("AVATAR_AI", "Generating look: \"$stylePrompt\" (mood=$mood)")
+
+            when (val result = avatarImageGenerator.generateAvatarLook(_savedApiKey.value, stylePrompt, mood)) {
+                is AvatarGenerationResult.Success -> {
+                    val savedLook = wardrobeRepository.saveGeneratedLook(result.bitmap, stylePrompt, mood)
+                    if (savedLook != null) {
+                        apiKeyRepository.setActiveCustomAvatarPath(savedLook.filePath)
+                        mapMoodStringToEmotion(mood)?.let { liveManager.setEmotionManually(it, reactInVoiceIfLive = false) }
+                        _avatarGenerationNotice.value = "Updated look: ${savedLook.label}"
+                        logger.log("AVATAR_AI", "Saved & activated look '${savedLook.label}' (${savedLook.filePath})")
+                    } else {
+                        val fallback = "Oops, new look save nahi ho paaya—par mera current look bilkul ready hai!"
+                        _avatarGenerationNotice.value = fallback
+                        liveManager.appendInCharacterSystemMessage(fallback)
+                    }
+                }
+                is AvatarGenerationResult.SafetyBlocked -> {
+                    val fallback = "Hmm, yeh style abhi safety filter ne allow nahi kiya. Koi cute, stylish ya festive look try karein?"
+                    _avatarGenerationNotice.value = fallback
+                    liveManager.appendInCharacterSystemMessage(fallback)
+                    logger.log("AVATAR_AI", "Safety blocked generation (daily count unchanged)", isError = false)
+                }
+                is AvatarGenerationResult.Failure -> {
+                    val fallback = "Abhi naya look generate karne mein thodi dikkat aa gayi, isliye main apna current look hi rakhti hoon!"
+                    _avatarGenerationNotice.value = fallback
+                    liveManager.appendInCharacterSystemMessage(fallback)
+                    logger.log("AVATAR_AI", "Generation failed (daily count unchanged): ${result.message}", isError = true)
+                }
+            }
+            _isGeneratingAvatar.value = false
+        }
+    }
+
+    private fun mapMoodStringToEmotion(mood: String): com.example.ui.ArushiEmotion? {
+        return when (mood.trim().lowercase()) {
+            "happy", "playful" -> com.example.ui.ArushiEmotion.HAPPY
+            "shy", "blushing" -> com.example.ui.ArushiEmotion.SHY
+            "angry", "feisty" -> com.example.ui.ArushiEmotion.ANGRY
+            "teasing" -> com.example.ui.ArushiEmotion.TEASING
+            "normal", "natural" -> com.example.ui.ArushiEmotion.NORMAL
+            else -> null
+        }
+    }
+
+    fun selectWardrobeLook(look: WardrobeLook) {
+        viewModelScope.launch {
+            apiKeyRepository.setActiveCustomAvatarPath(look.filePath)
+            wardrobeRepository.markActiveLook(look.id)
+            _avatarGenerationNotice.value = null
+            logger.log("AVATAR_AI", "Switched to saved wardrobe look '${look.label}' (0 API cost)")
+        }
+    }
+
+    fun selectDefaultAvatarLook() {
+        viewModelScope.launch {
+            apiKeyRepository.selectBuiltInAvatar(AvatarCatalog.DEFAULT_AVATAR_ID)
+            wardrobeRepository.markActiveLook(null)
+            _avatarGenerationNotice.value = null
+            logger.log("AVATAR_AI", "Switched back to default Arushi portrait")
+        }
+    }
+
+    fun deleteWardrobeLook(lookId: String) {
+        viewModelScope.launch {
+            val removed = wardrobeRepository.deleteLook(lookId)
+            if (removed != null && customization.value.customAvatarPath == removed.filePath) {
+                apiKeyRepository.selectBuiltInAvatar(AvatarCatalog.DEFAULT_AVATAR_ID)
+            }
+        }
+    }
+
+    fun clearAvatarGenerationNotice() {
+        _avatarGenerationNotice.value = null
+    }
+
+    fun handleIncomingHandoff(sessionId: String?, draftText: String?, openChat: Boolean) {
+        if (!sessionId.isNullOrBlank()) {
+            liveManager.resumeSessionId(sessionId)
+        }
+        _pendingHandoff.value = PendingChatHandoff(
+            sessionId = sessionId,
+            draftText = draftText,
+            openChat = openChat
+        )
+    }
+
+    fun consumePendingHandoff() {
+        _pendingHandoff.value = null
     }
 
     fun openApiKeyDialog() {
@@ -319,7 +522,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                 )
 
                 val state = assistantState.value
-                if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
+                if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING || state == AssistantState.STANDBY) {
                     liveManager.showAttachmentToArushi(attachment)
                 }
             } catch (e: Exception) {
@@ -334,7 +537,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         val attachment = _currentAttachment.value ?: return
         val state = assistantState.value
         viewModelScope.launch {
-            if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
+            if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING || state == AssistantState.STANDBY) {
                 liveManager.showAttachmentToArushi(attachment)
             } else {
                 _currentAttachment.value = null
@@ -591,7 +794,16 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                     startVoiceSession()
                 }
             }
-            AssistantState.CONNECTING, AssistantState.LISTENING, AssistantState.SPEAKING -> stopVoiceSession()
+            AssistantState.SPEAKING, AssistantState.STANDBY -> {
+                liveManager.interruptAndListen()
+            }
+            AssistantState.CONNECTING, AssistantState.LISTENING -> stopVoiceSession()
+        }
+    }
+
+    fun interruptIfSpeakingOrStandby() {
+        if (assistantState.value == AssistantState.SPEAKING || assistantState.value == AssistantState.STANDBY) {
+            liveManager.interruptAndListen()
         }
     }
 
@@ -625,7 +837,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                 liveManager.setEmotionManually(com.example.ui.ArushiEmotion.ANGRY)
         }
         val state = assistantState.value
-        if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
+        if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING || state == AssistantState.STANDBY) {
             viewModelScope.launch {
                 liveManager.sendQuickVoiceHintPrompt(promptText)
             }

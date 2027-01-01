@@ -93,6 +93,7 @@ class ArushiOverlayController(
     val isMicMuted: StateFlow<Boolean> = audioEngine.isMicMuted
     val audioRouteState: StateFlow<AudioRouteState> = audioEngine.audioRouteState
     val isSendingText: StateFlow<Boolean> = liveManager.isSendingText
+    val currentSessionId: StateFlow<String> = liveManager.currentSessionId
 
     private val _hasMicPermission = MutableStateFlow(checkMicPermission())
     val hasMicPermission: StateFlow<Boolean> = _hasMicPermission.asStateFlow()
@@ -306,9 +307,13 @@ class ArushiOverlayController(
                     liveManager.startSession(useForegroundService = false)
                 }
             }
+            AssistantState.SPEAKING,
+            AssistantState.STANDBY -> {
+                liveManager.interruptAndListen()
+                _overlayNotice.value = null
+            }
             AssistantState.CONNECTING,
-            AssistantState.LISTENING,
-            AssistantState.SPEAKING -> {
+            AssistantState.LISTENING -> {
                 val muted = audioEngine.toggleMicrophoneMuted()
                 _overlayNotice.value = if (muted) "Microphone muted" else null
             }
@@ -360,10 +365,22 @@ class ArushiOverlayController(
         _isQuickMenuOpen.value = false
     }
 
-    fun openFullApp(onAfterLaunch: () -> Unit) {
+    fun openFullApp(
+        sessionId: String? = null,
+        draftText: String? = null,
+        onAfterLaunch: () -> Unit
+    ) {
         _isQuickMenuOpen.value = false
+        val targetSessionId = sessionId?.takeIf { it.isNotBlank() } ?: currentSessionId.value
         val intent = Intent(appContext, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(MainActivity.EXTRA_OPEN_CHAT, true)
+            if (targetSessionId.isNotBlank()) {
+                putExtra(MainActivity.EXTRA_SESSION_ID, targetSessionId)
+            }
+            if (!draftText.isNullOrBlank()) {
+                putExtra(MainActivity.EXTRA_DRAFT_TEXT, draftText.trim())
+            }
         }
         runCatching { appContext.startActivity(intent) }
         onAfterLaunch()

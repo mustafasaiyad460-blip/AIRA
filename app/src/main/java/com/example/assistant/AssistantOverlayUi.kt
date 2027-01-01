@@ -83,16 +83,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.audio.AudioOutputMode
 import com.example.live.AssistantState
 import com.example.ui.theme.AmberConnecting
@@ -121,7 +124,7 @@ fun ArushiAssistantOverlayContent(
     isVisible: Boolean,
     onDismiss: () -> Unit,
     onRequestMicPermission: () -> Unit,
-    onOpenFullApp: () -> Unit,
+    onOpenFullApp: (sessionId: String?, draftText: String?) -> Unit,
     onOpenAssistantSettings: () -> Unit,
     onSheetTopChanged: (Int) -> Unit = {}
 ) {
@@ -141,9 +144,11 @@ fun ArushiAssistantOverlayContent(
     val overlayNotice by controller.overlayNotice.collectAsState()
     val isTypeModeOpen by controller.isTypeModeOpen.collectAsState()
     val isSendingText by controller.isSendingText.collectAsState()
+    val currentSessionId by controller.currentSessionId.collectAsState()
 
     val hasScreenContext = capturedScreenAvailable || !assistScreenText.isNullOrBlank()
     val isSpeaking = assistantState == AssistantState.SPEAKING || speakerLevel > 0.03f
+    val isStandby = assistantState == AssistantState.STANDBY
     val isListening = assistantState == AssistantState.LISTENING && !isMicMuted
     val isThinking = isSendingText || assistantState == AssistantState.CONNECTING
 
@@ -164,6 +169,8 @@ fun ArushiAssistantOverlayContent(
         label = "sheet_drag_offset"
     )
     val dismissThresholdPx = with(LocalDensity.current) { 105.dp.toPx() }
+    val openAppThresholdPx = with(LocalDensity.current) { 64.dp.toPx() }
+    val maxUpRubberBandPx = with(LocalDensity.current) { 96.dp.toPx() }
 
     LaunchedEffect(isVisible) {
         if (isVisible) {
@@ -177,6 +184,7 @@ fun ArushiAssistantOverlayContent(
         assistantState == AssistantState.ERROR -> listOf(CrimsonError, NeonMagenta, CrimsonError)
         isSpeaking -> listOf(NeonMagenta, LavenderGlow, CyanGlow)
         isListening -> listOf(CyanGlow, ElectricViolet, EmeraldOnline)
+        isStandby -> listOf(AmberConnecting.copy(alpha = 0.75f), ElectricViolet, ObsidianCardBorder)
         isThinking -> listOf(CyanGlow, AmberConnecting, ElectricViolet)
         isMicMuted -> listOf(ObsidianCardBorder, ElectricViolet.copy(alpha = 0.55f), ObsidianCardBorder)
         else -> listOf(CyanGlow, ElectricViolet, NeonMagenta)
@@ -188,7 +196,8 @@ fun ArushiAssistantOverlayContent(
         assistantState == AssistantState.ERROR -> "Tap mic to retry"
         isSendingText -> "Thinking…"
         assistantState == AssistantState.CONNECTING -> "Connecting…"
-        isSpeaking -> "Speaking…"
+        isSpeaking -> "Speaking • Tap to stop"
+        isStandby -> "Standby • Tap to resume"
         isMicMuted -> "Muted • Tap mic"
         assistantState == AssistantState.LISTENING -> "Listening…"
         else -> "Ready"
@@ -198,7 +207,7 @@ fun ArushiAssistantOverlayContent(
         assistantState == AssistantState.ERROR -> CrimsonError
         isSpeaking -> LavenderGlow
         isListening -> CyanGlow
-        isThinking -> AmberConnecting
+        isStandby || isThinking -> AmberConnecting
         else -> TextSecondary
     }
 
@@ -254,9 +263,9 @@ fun ArushiAssistantOverlayContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 580.dp)
-                    .offset { IntOffset(0, animatedDragOffsetY.roundToInt().coerceAtLeast(0)) }
+                    .offset { IntOffset(0, animatedDragOffsetY.roundToInt()) }
                     .onGloballyPositioned { coords ->
-                        onSheetTopChanged(coords.positionInRoot().y.roundToInt())
+                        onSheetTopChanged(coords.positionInRoot().y.roundToInt().coerceAtLeast(0))
                     }
                     .clip(sheetShape)
                     .background(
@@ -301,35 +310,86 @@ fun ArushiAssistantOverlayContent(
                         .padding(top = 8.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Drag-to-dismiss handle + compact voice orb header
+                    // Bidirectional drag handle: swipe up opens full app (with handoff), swipe down dismisses
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .pointerInput(Unit) {
+                            .pointerInput(currentSessionId, draftText) {
+                                val velocityTracker = VelocityTracker()
                                 detectVerticalDragGestures(
+                                    onDragStart = {
+                                        velocityTracker.resetTracking()
+                                    },
                                     onDragEnd = {
-                                        if (rawDragOffsetY > dismissThresholdPx) {
-                                            onDismiss()
-                                        } else {
-                                            rawDragOffsetY = 0f
+                                        val velocityY = velocityTracker.calculateVelocity().y
+                                        when {
+                                            rawDragOffsetY < -openAppThresholdPx || (velocityY < -800f && rawDragOffsetY < -12f) -> {
+                                                val handoffSession = currentSessionId.takeIf { it.isNotBlank() }
+                                                val handoffDraft = draftText.trim().takeIf { it.isNotEmpty() }
+                                                rawDragOffsetY = 0f
+                                                onOpenFullApp(handoffSession, handoffDraft)
+                                            }
+                                            rawDragOffsetY > dismissThresholdPx || (velocityY > 1100f && rawDragOffsetY > 24f) -> {
+                                                rawDragOffsetY = 0f
+                                                onDismiss()
+                                            }
+                                            else -> {
+                                                rawDragOffsetY = 0f
+                                            }
                                         }
                                     },
                                     onDragCancel = { rawDragOffsetY = 0f },
-                                    onVerticalDrag = { _, dragAmount ->
-                                        rawDragOffsetY = (rawDragOffsetY + dragAmount).coerceAtLeast(0f)
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        val proposed = rawDragOffsetY + dragAmount
+                                        rawDragOffsetY = if (proposed < 0f) {
+                                            // Soft rubber-band resistance while pulling up toward full app
+                                            val damped = proposed * 0.72f
+                                            damped.coerceAtLeast(-maxUpRubberBandPx)
+                                        } else {
+                                            proposed
+                                        }
                                     }
                                 )
                             },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .width(40.dp)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(TextMuted.copy(alpha = 0.5f))
-                        )
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    onOpenFullApp(
+                                        currentSessionId.takeIf { it.isNotBlank() },
+                                        draftText.trim().takeIf { it.isNotEmpty() }
+                                    )
+                                }
+                                .testTag("overlay_drag_handle_open_app"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .height(4.5.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (rawDragOffsetY < -12f) CyanGlow.copy(alpha = 0.9f)
+                                        else TextMuted.copy(alpha = 0.55f)
+                                    )
+                            )
+                            Text(
+                                text = stringResource(R.string.overlay_swipe_up_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (rawDragOffsetY < -12f) CyanGlow else TextMuted.copy(alpha = 0.78f),
+                                maxLines = 1
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -439,7 +499,12 @@ fun ArushiAssistantOverlayContent(
                             requiresApiKey = requiresApiKey,
                             assistantState = assistantState,
                             onRequestMicPermission = onRequestMicPermission,
-                            onOpenFullApp = onOpenFullApp
+                            onOpenFullApp = {
+                                onOpenFullApp(
+                                    currentSessionId.takeIf { it.isNotBlank() },
+                                    draftText.trim().takeIf { it.isNotEmpty() }
+                                )
+                            }
                         )
                     }
 
@@ -620,7 +685,12 @@ fun ArushiAssistantOverlayContent(
                             contentDescription = "Open full Arushi app",
                             tint = LavenderGlow,
                             active = false,
-                            onClick = onOpenFullApp,
+                            onClick = {
+                                onOpenFullApp(
+                                    currentSessionId.takeIf { it.isNotBlank() },
+                                    draftText.trim().takeIf { it.isNotEmpty() }
+                                )
+                            },
                             testTag = "overlay_open_app_button"
                         )
                     }

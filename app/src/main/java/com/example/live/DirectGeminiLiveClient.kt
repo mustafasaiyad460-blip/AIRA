@@ -650,6 +650,16 @@ class DirectGeminiLiveClient(
                     params = mapOf("emotion" to "Must be one of: neutral, happy, shy, angry, teasing.")
                 )
             )
+            add(
+                decl(
+                    name = "update_avatar",
+                    description = "Generate a new portrait look/outfit for Arushi while keeping her exact facial identity consistent. Call whenever the user asks to change her outfit, look, hairstyle, or vibe (e.g., 'switch to a cozy hoodie' or 'neon cyberpunk look'). Reply naturally in character right away (e.g. 'Give me a second to change!') while generation runs in the background.",
+                    params = mapOf(
+                        "style_prompt" to "Detailed outfit, hairstyle, lighting, and vibe description.",
+                        "mood" to "One of: normal, happy, shy, angry, teasing."
+                    )
+                )
+            )
         }
     }
 }

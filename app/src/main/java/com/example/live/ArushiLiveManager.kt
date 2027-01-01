@@ -67,6 +67,7 @@ enum class AssistantState {
     CONNECTING,
     LISTENING,
     SPEAKING,
+    STANDBY,
     ERROR
 }
 
@@ -86,6 +87,8 @@ class ArushiLiveManager(
 ) {
     companion object {
         private const val LIVE_MODEL_NAME = "gemini-3.1-flash-live-preview"
+        private const val POST_SPEECH_RESUME_DELAY_MS = 450L
+        private const val SILENCE_STANDBY_TIMEOUT_MS = 12_000L
 
         private val ARUSHI_SYSTEM_PROMPT_TEXT = """
             You are a warm, playful, witty, expressive female AI companion (default name Aarushi, or the user's chosen companion persona).
@@ -107,7 +110,11 @@ class ArushiLiveManager(
             MEMORY & CONTINUITY:
             - Call saveMemory(key, category, value) whenever the user shares their name, preferences, tasks/reminders (use category="task"), or asks you to remember anything ("yaad rakhna").
             - You receive persistent user memories and recent conversation history at the start of every session—use them seamlessly so you always remember their name and exactly where you left off.
-            You have live Android device tools: sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact, saveMemory, setExpression.
+            You have live Android device tools: sendWhatsAppMessage, sendSmsMessage, openWhatsApp, openApp, openUrl, makeCall, callContact, saveMemory, setExpression, update_avatar.
+            DYNAMIC AVATAR / LOOK CHANGES:
+            - Whenever the user asks to change your look, outfit, hairstyle, or vibe (e.g. "Switch to a cozy hoodie", "Give yourself a neon cyberpunk look", "Wear a festive saree"), IMMEDIATELY call update_avatar(style_prompt, mood).
+            - Reply naturally in character right away (e.g. "Ooh, give me a second to change into that!") while the new portrait generates asynchronously in the background.
+            - If the tool response reports `limitReached: true`, respond warmly in character that you've tried 5 outfits today and suggest switching to a saved look in the Wardrobe or trying again tomorrow.
             MANDATORY DEVICE ACTION RULES (CRITICAL — NEVER VIOLATE):
             - NEVER claim "Opening YouTube", "Calling Mom", or "Message sent" in speech/text without ACTUALLY invoking the corresponding function tool first! Invoke the tool IMMEDIATELY in that turn.
             - APP LAUNCHING: Whenever the user asks to open/start/launch ANY app (e.g., "YouTube open karo", "Instagram kholo", "Settings open karo", "Spotify chalao", "Camera kholo"), ALWAYS call openApp(appName) immediately.
@@ -129,10 +136,14 @@ class ArushiLiveManager(
     private var receiveJob: Job? = null
     private var playbackObserverJob: Job? = null
     private var replyWatchdogJob: Job? = null
+    private var resumeMicJob: Job? = null
+    private var silenceStandbyJob: Job? = null
     private var sessionActive = false
     private val userTurnBuffer = StringBuilder()
     @Volatile
     private var arushiIsReplying = false
+    @Volatile
+    private var inStandbyMode = false
     @Volatile
     private var activeVoiceGate: RealtimeVoiceGate? = null
     @Volatile
@@ -146,6 +157,11 @@ class ArushiLiveManager(
     @Volatile
     private var awaitingFirstReplyAudio: Boolean = false
     private var blockedLogCounter = 0
+
+    var onUpdateAvatarRequested: ((stylePrompt: String, mood: String) -> kotlinx.serialization.json.JsonObject)? = null
+
+    private val _currentSessionId = MutableStateFlow(memoryRepository.getActiveSessionId())
+    val currentSessionId: StateFlow<String> = _currentSessionId.asStateFlow()
 
     private val _requiresApiKey = MutableStateFlow(false)
     val requiresApiKey: StateFlow<Boolean> = _requiresApiKey.asStateFlow()
@@ -239,6 +255,14 @@ class ArushiLiveManager(
             parameters = mapOf(
                 "emotion" to Schema.string("Must be one of: neutral, happy, shy, angry, teasing.")
             )
+        ),
+        FunctionDeclaration(
+            name = "update_avatar",
+            description = "Generate a new portrait look/outfit for Arushi while keeping her facial identity consistent. Call whenever the user asks to change her look, outfit, hairstyle, or vibe.",
+            parameters = mapOf(
+                "style_prompt" to Schema.string("Detailed outfit, hairstyle, lighting, and vibe description."),
+                "mood" to Schema.string("One of: normal, happy, shy, angry, teasing.")
+            )
         )
     )
 
@@ -318,7 +342,9 @@ class ArushiLiveManager(
             com.example.data.AvatarCatalog.findById(customization.selectedAvatarId).name
         }
 
-        memoryRepository.startNewSession()
+        _currentSessionId.value = memoryRepository.startNewSession()
+        inStandbyMode = false
+        audioEngine.setHalfDuplexPaused(false)
         val hydratedPrompt = buildMoodAndPersonaPrompt(
             memoryRepository.buildDynamicSystemPrompt(ARUSHI_SYSTEM_PROMPT_TEXT)
         )
@@ -365,6 +391,7 @@ class ArushiLiveManager(
                 startReceivingMessages(session)
 
                 _assistantState.value = AssistantState.LISTENING
+                resetSilenceStandbyTimer()
                 startStreamingMicrophone(session)
             }
         } catch (e: CancellationException) {
@@ -404,7 +431,10 @@ class ArushiLiveManager(
                 activeVoiceGate?.resetBurstBuffers()
                 memoryRepository.finalizeCurrentTurn()
                 if (sessionActive) {
+                    inStandbyMode = false
+                    audioEngine.setHalfDuplexPaused(false)
                     _assistantState.value = AssistantState.LISTENING
+                    resetSilenceStandbyTimer()
                 }
             }
 
@@ -440,7 +470,7 @@ class ArushiLiveManager(
                     userTurnBuffer.clear()
                     memoryRepository.finalizeCurrentTurn()
                     if (sessionActive && !audioEngine.isPlayingAudio.value && _assistantState.value == AssistantState.SPEAKING) {
-                        _assistantState.value = AssistantState.LISTENING
+                        scheduleResumeMicAfterSpeech()
                     }
                 }
             }
@@ -488,6 +518,7 @@ class ArushiLiveManager(
 
         observePlaybackState()
         _assistantState.value = AssistantState.LISTENING
+        resetSilenceStandbyTimer()
         startStreamingMicrophoneToDirectClient(client)
     }
 
@@ -511,9 +542,78 @@ class ArushiLiveManager(
         }
     }
 
+    fun resumeSessionId(sessionId: String) {
+        val resolved = memoryRepository.resumeSession(sessionId)
+        _currentSessionId.value = resolved
+        logger.log("SESSION", "Resumed conversation session -> $resolved")
+    }
+
+    /**
+     * Immediately halts Arushi's current speech playback, unpauses the mic, and returns
+     * to active LISTENING with a fresh 12-second silence timer (Tap-to-Interrupt / Resume).
+     */
+    fun interruptAndListen() {
+        if (!sessionActive) return
+        resumeMicJob?.cancel()
+        resumeMicJob = null
+        cancelReplyWatchdog()
+        audioEngine.interruptAndClear()
+        arushiIsReplying = false
+        awaitingFirstReplyAudio = false
+        inStandbyMode = false
+        userTurnBuffer.clear()
+        activeVoiceGate?.resetBurstBuffers()
+        memoryRepository.finalizeCurrentTurn()
+        audioEngine.setMicrophoneMuted(false)
+        audioEngine.setHalfDuplexPaused(false)
+        _assistantState.value = AssistantState.LISTENING
+        resetSilenceStandbyTimer()
+        logger.log("HALF_DUPLEX", "User tapped to interrupt/resume -> mic open & listening")
+    }
+
+    private fun pauseMicForThinkingOrSpeaking() {
+        resumeMicJob?.cancel()
+        resumeMicJob = null
+        silenceStandbyJob?.cancel()
+        silenceStandbyJob = null
+        audioEngine.setHalfDuplexPaused(true)
+    }
+
+    private fun scheduleResumeMicAfterSpeech() {
+        resumeMicJob?.cancel()
+        resumeMicJob = scope.launch {
+            delay(POST_SPEECH_RESUME_DELAY_MS)
+            if (!sessionActive || inStandbyMode) return@launch
+            if (audioEngine.isPlayingAudio.value || arushiIsReplying || awaitingFirstReplyAudio) {
+                return@launch
+            }
+            audioEngine.setHalfDuplexPaused(false)
+            _assistantState.value = AssistantState.LISTENING
+            resetSilenceStandbyTimer()
+            logger.log("HALF_DUPLEX", "Speech ended + ${POST_SPEECH_RESUME_DELAY_MS}ms -> mic resumed")
+        }
+    }
+
+    private fun resetSilenceStandbyTimer() {
+        silenceStandbyJob?.cancel()
+        if (!sessionActive || inStandbyMode) return
+        silenceStandbyJob = scope.launch {
+            delay(SILENCE_STANDBY_TIMEOUT_MS)
+            if (!sessionActive) return@launch
+            val isSpeakingOrThinking = arushiIsReplying || awaitingFirstReplyAudio ||
+                audioEngine.isPlayingAudio.value || _assistantState.value == AssistantState.SPEAKING
+            if (isSpeakingOrThinking) return@launch
+            inStandbyMode = true
+            audioEngine.setHalfDuplexPaused(true)
+            _assistantState.value = AssistantState.STANDBY
+            logger.log("STANDBY", "No valid speech for ${SILENCE_STANDBY_TIMEOUT_MS / 1000}s -> auto-standby")
+        }
+    }
+
     private fun markTurnStartForLatency() {
         turnStartLatencyMs = android.os.SystemClock.elapsedRealtime()
         awaitingFirstReplyAudio = true
+        pauseMicForThinkingOrSpeaking()
         replyWatchdogJob?.cancel()
         replyWatchdogJob = scope.launch {
             delay(9_000L)
@@ -524,7 +624,10 @@ class ArushiLiveManager(
                     userTurnBuffer.clear()
                     activeVoiceGate?.resetBurstBuffers()
                     if (_assistantState.value == AssistantState.SPEAKING) {
-                        _assistantState.value = AssistantState.LISTENING
+                        scheduleResumeMicAfterSpeech()
+                    } else if (!inStandbyMode) {
+                        audioEngine.setHalfDuplexPaused(false)
+                        resetSilenceStandbyTimer()
                     }
                     logger.log("WATCHDOG", "No reply arrived within 9s -> reset turn state to prevent hang", isError = false)
                 }
@@ -567,8 +670,17 @@ class ArushiLiveManager(
         chunkIndex: Long,
         sendPcm: suspend (ByteArray) -> Boolean
     ): Boolean {
+        val arushiBusyReplying = arushiIsReplying || awaitingFirstReplyAudio ||
+            audioEngine.isPlayingAudio.value || _assistantState.value == AssistantState.SPEAKING
+        if (inStandbyMode || arushiBusyReplying) {
+            return true
+        }
+
         val gate = activeVoiceGate
         if (gate == null) {
+            if (audioEngine.micLevel.value >= 0.14f) {
+                resetSilenceStandbyTimer()
+            }
             val ok = sendPcm(pcmBytes)
             if (ok && (chunkIndex == 0L || chunkIndex % 40L == 0L)) {
                 logger.log("LIVE_TX", "User audio chunk #$chunkIndex sent (${pcmBytes.size}B, audio/pcm;rate=16000)")
@@ -576,13 +688,12 @@ class ArushiLiveManager(
             return ok
         }
 
-        // Protect both the thinking/generating window and active playback from nearby voices
-        val arushiBusyReplying = arushiIsReplying || awaitingFirstReplyAudio || _assistantState.value == AssistantState.SPEAKING
-        val (decision, snapshot) = gate.processChunk(pcmBytes, arushiBusyReplying)
+        val (decision, snapshot) = gate.processChunk(pcmBytes, false)
         _voiceGateState.value = snapshot
 
         return when (decision) {
             is VoiceGateDecision.ForwardAudio -> {
+                resetSilenceStandbyTimer()
                 if (decision.justConfirmedOwner) {
                     logger.log(
                         "VOICE_LOCK",
@@ -678,15 +789,19 @@ class ArushiLiveManager(
         playbackObserverJob = scope.launch {
             audioEngine.isPlayingAudio.collectLatest { playing ->
                 if (playing) {
+                    pauseMicForThinkingOrSpeaking()
                     if (_assistantState.value != AssistantState.SPEAKING &&
                         _assistantState.value != AssistantState.CONNECTING
                     ) {
                         _assistantState.value = AssistantState.SPEAKING
-                        logger.log("STATE", "Assistant state -> SPEAKING")
+                        logger.log("STATE", "Assistant state -> SPEAKING (mic paused)")
                     }
                 } else if (_assistantState.value == AssistantState.SPEAKING) {
-                    _assistantState.value = if (sessionActive) AssistantState.LISTENING else AssistantState.IDLE
-                    logger.log("STATE", "Audio playback ended; assistant state -> ${_assistantState.value}")
+                    if (sessionActive && !inStandbyMode) {
+                        scheduleResumeMicAfterSpeech()
+                    } else if (!sessionActive) {
+                        _assistantState.value = AssistantState.IDLE
+                    }
                 }
             }
         }
@@ -766,13 +881,17 @@ class ArushiLiveManager(
 
     private fun handleIncomingUserTranscript(rawText: String) {
         val chunk = rawText.trim()
-        if (chunk.isEmpty()) return
+        // Ignore empty or tiny non-word noise bursts (< 2 alphanumeric chars)
+        val meaningfulChars = chunk.count { it.isLetterOrDigit() }
+        if (chunk.length < 2 || meaningfulChars < 2) {
+            return
+        }
+        // Strictly ignore transcripts while half-duplex paused (Arushi thinking/speaking/standby)
+        if (arushiIsReplying || awaitingFirstReplyAudio || audioEngine.isPlayingAudio.value || inStandbyMode) {
+            return
+        }
+        resetSilenceStandbyTimer()
         synchronized(userTurnBuffer) {
-            if (arushiIsReplying) {
-                userTurnBuffer.clear()
-                arushiIsReplying = false
-                memoryRepository.finalizeCurrentTurn()
-            }
             val current = userTurnBuffer.toString()
             val merged = when {
                 current.isEmpty() -> chunk
@@ -792,6 +911,7 @@ class ArushiLiveManager(
     private fun handleIncomingArushiTranscript(rawText: String) {
         if (rawText.isBlank()) return
         arushiIsReplying = true
+        pauseMicForThinkingOrSpeaking()
         val current = _transcript.value.arushiSaid
         val updated = if (current.isBlank()) rawText else "$current$rawText"
         _transcript.value = _transcript.value.copy(arushiSaid = updated)
@@ -813,7 +933,10 @@ class ArushiLiveManager(
             activeVoiceGate?.resetBurstBuffers()
             memoryRepository.finalizeCurrentTurn()
             if (sessionActive) {
+                inStandbyMode = false
+                audioEngine.setHalfDuplexPaused(false)
                 _assistantState.value = AssistantState.LISTENING
+                resetSilenceStandbyTimer()
             }
             return
         }
@@ -863,7 +986,7 @@ class ArushiLiveManager(
                 userTurnBuffer.clear()
                 memoryRepository.finalizeCurrentTurn()
                 if (sessionActive && !audioEngine.isPlayingAudio.value && _assistantState.value == AssistantState.SPEAKING) {
-                    _assistantState.value = AssistantState.LISTENING
+                    scheduleResumeMicAfterSpeech()
                 }
             }
         }
@@ -910,6 +1033,20 @@ class ArushiLiveManager(
             return buildJsonObject {
                 put("success", JsonPrimitive(true))
                 put("emotion", JsonPrimitive(mapped.name.lowercase()))
+            }
+        }
+
+        if (toolName == "update_avatar") {
+            val stylePrompt = args["style_prompt"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            val mood = args["mood"]?.jsonPrimitive?.contentOrNull.orEmpty().trim().ifBlank { "normal" }
+            val callback = onUpdateAvatarRequested
+            return if (callback != null) {
+                callback(stylePrompt, mood)
+            } else {
+                buildJsonObject {
+                    put("success", JsonPrimitive(false))
+                    put("message", JsonPrimitive("Avatar wardrobe is only available in the full Arushi app."))
+                }
             }
         }
 
@@ -1208,10 +1345,26 @@ class ArushiLiveManager(
         stopSessionInternal(AssistantState.IDLE)
     }
 
+    fun appendInCharacterSystemMessage(replyText: String, emotion: ArushiEmotion? = null) {
+        val cleaned = replyText.trim()
+        if (cleaned.isEmpty()) return
+        if (emotion != null) {
+            _emotion.value = emotion
+        }
+        _transcript.value = _transcript.value.copy(arushiSaid = cleaned)
+        memoryRepository.recordArushiResponse(cleaned, _emotion.value.name.lowercase())
+        memoryRepository.finalizeCurrentTurn()
+    }
+
     private suspend fun stopSessionInternal(nextState: AssistantState) {
         sessionActive = false
         arushiIsReplying = false
         awaitingFirstReplyAudio = false
+        inStandbyMode = false
+        resumeMicJob?.cancel()
+        resumeMicJob = null
+        silenceStandbyJob?.cancel()
+        silenceStandbyJob = null
         cancelReplyWatchdog()
         activeVoiceGate = null
         val profile = lastKnownVoiceProfile
@@ -1223,6 +1376,7 @@ class ArushiLiveManager(
         userTurnBuffer.clear()
         memoryRepository.finalizeCurrentTurn()
         ArushiVoiceForegroundService.stop(context)
+        audioEngine.setHalfDuplexPaused(false)
         audioEngine.setMicrophoneMuted(false)
         audioEngine.stopMicrophoneCapture()
         audioEngine.interruptAndClear()
@@ -1249,6 +1403,9 @@ class ArushiLiveManager(
         sessionActive = false
         arushiIsReplying = false
         awaitingFirstReplyAudio = false
+        inStandbyMode = false
+        resumeMicJob?.cancel()
+        silenceStandbyJob?.cancel()
         cancelReplyWatchdog()
         activeVoiceGate = null
         userTurnBuffer.clear()

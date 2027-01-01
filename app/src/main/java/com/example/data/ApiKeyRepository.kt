@@ -101,6 +101,15 @@ class ApiKeyRepository(private val context: Context) {
         path
     }
 
+    suspend fun setActiveCustomAvatarPath(filePath: String) {
+        val file = File(filePath)
+        if (!file.exists()) return
+        context.arushiDataStore.edit { prefs ->
+            prefs[customAvatarPathPref] = file.absolutePath
+            prefs[selectedAvatarIdPref] = AvatarCatalog.CUSTOM_PHOTO_ID
+        }
+    }
+
     suspend fun selectVoiceName(voiceName: String) {
         val valid = AvatarCatalog.voiceOptions.any { it.voiceName == voiceName }
         val resolved = if (valid) voiceName else AvatarCatalog.DEFAULT_VOICE_NAME

@@ -525,6 +525,7 @@ fun ArushiCompanionTabView(
     customization: CompanionCustomizationPrefs,
     isCameraActive: Boolean,
     isFrontCamera: Boolean,
+    isGeneratingAvatar: Boolean = false,
     voiceProfile: VoiceProfile?,
     onToggleCamera: () -> Unit,
     onFlipCamera: () -> Unit,
@@ -574,6 +575,7 @@ fun ArushiCompanionTabView(
                             micLevel = micLevel,
                             speakerLevel = speakerLevel,
                             customization = customization,
+                            isGeneratingAvatar = isGeneratingAvatar,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

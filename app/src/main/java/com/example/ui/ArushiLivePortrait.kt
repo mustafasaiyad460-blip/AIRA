@@ -5,22 +5,39 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +63,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.theme.LavenderGlow
+import com.example.ui.theme.TextPrimary
 import com.example.data.AvatarCatalog
 import com.example.data.CompanionCustomizationPrefs
 import com.example.data.FaceLandmarks
@@ -251,7 +270,8 @@ fun ArushiLivePortrait(
     speakerLevel: Float,
     customization: CompanionCustomizationPrefs = CompanionCustomizationPrefs(),
     modifier: Modifier = Modifier,
-    edgeVignette: Boolean = true
+    edgeVignette: Boolean = true,
+    isGeneratingAvatar: Boolean = false
 ) {
     var timeSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
@@ -378,6 +398,7 @@ fun ArushiLivePortrait(
             emotion == ArushiEmotion.SHY -> ShyRose
             assistantState == AssistantState.SPEAKING -> NeonMagenta
             assistantState == AssistantState.LISTENING -> EmeraldOnline
+            assistantState == AssistantState.STANDBY -> AmberConnecting.copy(alpha = 0.85f)
             assistantState == AssistantState.CONNECTING -> AmberConnecting
             else -> ElectricViolet
         },
@@ -451,24 +472,29 @@ fun ArushiLivePortrait(
                     }
                 }
         ) {
-            if (isCustomPhoto && loadedCustom != null) {
-                Image(
-                    bitmap = loadedCustom,
-                    contentDescription = stringResource(R.string.arushi_portrait_desc),
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Crossfade(
-                    targetState = Triple(selectedAvatar.id, targetPose, selectedAvatar.previewRes),
-                    animationSpec = tween(380),
-                    label = "avatar_expression_crossfade"
-                ) { (_, pose, defaultRes) ->
+            Crossfade(
+                targetState = Triple(
+                    customization.selectedAvatarId,
+                    if (isCustomPhoto) customization.customAvatarPath.orEmpty() else "",
+                    targetPose
+                ),
+                animationSpec = tween(650, easing = FastOutSlowInEasing),
+                label = "avatar_source_crossfade"
+            ) { (avatarId, customPath, pose) ->
+                if (avatarId == AvatarCatalog.CUSTOM_PHOTO_ID && customPath.isNotBlank() && loadedCustom != null) {
+                    Image(
+                        bitmap = loadedCustom,
+                        contentDescription = stringResource(R.string.arushi_portrait_desc),
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    val opt = AvatarCatalog.findById(avatarId)
                     val drawableRes = when (pose) {
-                        ArushiPortraitPose.SHY -> selectedAvatar.shyRes ?: defaultRes
-                        ArushiPortraitPose.ANGRY -> selectedAvatar.angryRes ?: defaultRes
-                        ArushiPortraitPose.NORMAL -> defaultRes
+                        ArushiPortraitPose.SHY -> opt.shyRes ?: opt.previewRes
+                        ArushiPortraitPose.ANGRY -> opt.angryRes ?: opt.previewRes
+                        ArushiPortraitPose.NORMAL -> opt.previewRes
                     }
                     Image(
                         painter = painterResource(id = drawableRes),
@@ -519,6 +545,68 @@ fun ArushiLivePortrait(
                         1.0f to ObsidianDeep
                     )
                 )
+            }
+        }
+
+        // Shimmer / glow overlay while Gemini generates a new AI portrait
+        AnimatedVisibility(
+            visible = isGeneratingAvatar,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(320)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            val shimmerTransition = rememberInfiniteTransition(label = "avatar_shimmer")
+            val shimmerProgress by shimmerTransition.animateFloat(
+                initialValue = -0.6f,
+                targetValue = 1.6f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1500, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "avatar_shimmer_progress"
+            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(color = ObsidianDeep.copy(alpha = 0.28f))
+                    val startX = size.width * shimmerProgress
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                ElectricViolet.copy(alpha = 0.34f),
+                                LavenderGlow.copy(alpha = 0.42f),
+                                Color.Transparent
+                            ),
+                            start = Offset(startX - size.width * 0.35f, 0f),
+                            end = Offset(startX + size.width * 0.35f, size.height)
+                        )
+                    )
+                }
+                Surface(
+                    color = ObsidianDeep.copy(alpha = 0.86f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, LavenderGlow.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = LavenderGlow
+                        )
+                        Text(
+                            text = stringResource(R.string.avatar_changing_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary
+                        )
+                    }
+                }
             }
         }
     }

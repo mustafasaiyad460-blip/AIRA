@@ -264,6 +264,16 @@ class GeminiTextAssistantClient(
                     params = mapOf("emotion" to "One of: neutral, happy, shy, angry, teasing.")
                 )
             )
+            add(
+                decl(
+                    name = "update_avatar",
+                    description = "Generate a new portrait look/outfit for Arushi while keeping her facial identity consistent. Call whenever the user asks to change her look, outfit, hairstyle, or vibe (e.g., 'switch to a cozy hoodie' or 'neon cyberpunk look'). Reply warmly in character (e.g. 'Give me a second to change!') while it generates asynchronously.",
+                    params = mapOf(
+                        "style_prompt" to "Detailed outfit, hairstyle, lighting, and vibe description (e.g. cozy pastel oversized hoodie in a warm dimly lit room).",
+                        "mood" to "One of: normal, happy, shy, angry, teasing."
+                    )
+                )
+            )
         }
     }
 }

@@ -30,19 +30,30 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FaceRetouchingNatural
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +68,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AvatarCatalog
+import com.example.data.AvatarWardrobeSnapshot
 import com.example.data.CompanionCustomizationPrefs
+import com.example.data.WardrobeLook
+import com.example.ui.theme.AmberConnecting
+import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.LavenderGlow
@@ -77,6 +92,13 @@ import java.io.File
 fun AvatarStudioSheet(
     customization: CompanionCustomizationPrefs,
     currentEmotion: ArushiEmotion,
+    wardrobeState: AvatarWardrobeSnapshot,
+    isGeneratingAvatar: Boolean,
+    avatarNotice: String?,
+    onGenerateAvatarLook: (stylePrompt: String) -> Unit,
+    onSelectWardrobeLook: (WardrobeLook) -> Unit,
+    onDeleteWardrobeLook: (String) -> Unit,
+    onResetDefaultLook: () -> Unit,
     onSelectBuiltInAvatar: (String) -> Unit,
     onPickCustomAvatarPhoto: () -> Unit,
     onSelectVoiceName: (String) -> Unit,
@@ -84,6 +106,7 @@ fun AvatarStudioSheet(
     onToggleFaceAnimation: (Boolean) -> Unit,
     onClose: () -> Unit
 ) {
+    var stylePromptInput by remember { mutableStateOf("") }
     val customPreview by produceState<ImageBitmap?>(initialValue = null, customization.customAvatarPath) {
         value = customization.customAvatarPath?.let { path ->
             withContext(Dispatchers.IO) {
@@ -151,6 +174,263 @@ fun AvatarStudioSheet(
                     contentDescription = "Close studio",
                     tint = TextSecondary
                 )
+            }
+        }
+
+        // AI Avatar Wardrobe & Dynamic Generator
+        Surface(
+            color = ObsidianCard.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.65f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = LavenderGlow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "AI Wardrobe",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Surface(
+                        color = if (wardrobeState.canGenerateToday) {
+                            EmeraldOnline.copy(alpha = 0.16f)
+                        } else {
+                            AmberConnecting.copy(alpha = 0.18f)
+                        },
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = "${wardrobeState.remainingToday} / ${wardrobeState.dailyLimit} left today",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (wardrobeState.canGenerateToday) EmeraldOnline else AmberConnecting,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = stylePromptInput,
+                        onValueChange = { stylePromptInput = it },
+                        singleLine = true,
+                        enabled = !isGeneratingAvatar,
+                        placeholder = {
+                            Text(
+                                text = "e.g., Cozy pastel hoodie at night cafe",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = LavenderGlow,
+                            unfocusedBorderColor = ObsidianCardBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = LavenderGlow
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("wardrobe_prompt_input")
+                    )
+                    Button(
+                        onClick = {
+                            val trimmed = stylePromptInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onGenerateAvatarLook(trimmed)
+                                stylePromptInput = ""
+                            }
+                        },
+                        enabled = !isGeneratingAvatar && stylePromptInput.isNotBlank() && wardrobeState.canGenerateToday,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ElectricViolet,
+                            contentColor = TextPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("wardrobe_generate_button")
+                    ) {
+                        if (isGeneratingAvatar) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = TextPrimary
+                            )
+                        } else {
+                            Text("Style")
+                        }
+                    }
+                }
+
+                val quickStyles = listOf(
+                    "Cozy Hoodie" to "cozy oversized lavender hoodie, warm studio lighting",
+                    "Cyberpunk Neon" to "futuristic dark jacket with subtle violet neon rim lights",
+                    "Festive Saree" to "elegant pastel silk saree with delicate gold jewelry, warm festive bokeh",
+                    "Cafe Casual" to "stylish casual cream sweater at a cozy evening cafe"
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(quickStyles, key = { it.first }) { (chipLabel, promptText) ->
+                        Surface(
+                            color = ObsidianDeep.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, ObsidianCardBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = !isGeneratingAvatar && wardrobeState.canGenerateToday) {
+                                    onGenerateAvatarLook(promptText)
+                                }
+                        ) {
+                            Text(
+                                text = chipLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (wardrobeState.canGenerateToday && !isGeneratingAvatar) LavenderGlow else TextMuted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (!avatarNotice.isNullOrBlank()) {
+                    Text(
+                        text = avatarNotice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (avatarNotice.startsWith("Updated look")) EmeraldOnline else AmberConnecting
+                    )
+                }
+
+                if (wardrobeState.looks.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Saved Looks (${wardrobeState.looks.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                        TextButton(onClick = onResetDefaultLook) {
+                            Icon(
+                                imageVector = Icons.Rounded.Restore,
+                                contentDescription = null,
+                                tint = LavenderGlow,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Default Look", color = LavenderGlow)
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(wardrobeState.looks, key = { it.id }) { look ->
+                            val isActive = wardrobeState.activeWardrobeLookId == look.id
+                            val lookThumb by produceState<ImageBitmap?>(initialValue = null, look.filePath) {
+                                value = withContext(Dispatchers.IO) {
+                                    val file = File(look.filePath)
+                                    if (!file.exists()) null
+                                    else runCatching {
+                                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                                        BitmapFactory.decodeFile(look.filePath, opts)?.asImageBitmap()
+                                    }.getOrNull()
+                                }
+                            }
+                            Surface(
+                                color = if (isActive) ElectricViolet.copy(alpha = 0.22f) else ObsidianDeep,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    1.5.dp,
+                                    if (isActive) EmeraldOnline else ObsidianCardBorder
+                                ),
+                                modifier = Modifier
+                                    .width(106.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelectWardrobeLook(look) }
+                                    .testTag("wardrobe_look_${look.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(92.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(ObsidianCard)
+                                    ) {
+                                        if (lookThumb != null) {
+                                            Image(
+                                                bitmap = lookThumb!!,
+                                                contentDescription = look.label,
+                                                contentScale = ContentScale.Crop,
+                                                alignment = Alignment.TopCenter,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteWardrobeLook(look.id) },
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .minimumInteractiveComponentSize()
+                                                .size(28.dp)
+                                                .background(ObsidianDeep.copy(alpha = 0.72f), CircleShape)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Delete look",
+                                                tint = CrimsonError,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        if (isActive) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = "Active",
+                                                tint = EmeraldOnline,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(4.dp)
+                                                    .size(16.dp)
+                                                    .background(ObsidianDeep.copy(alpha = 0.75f), CircleShape)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = look.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

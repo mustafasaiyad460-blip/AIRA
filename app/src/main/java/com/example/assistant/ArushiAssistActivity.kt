@@ -86,8 +86,11 @@ class ArushiAssistActivity : ComponentActivity() {
                     onRequestMicPermission = {
                         micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     },
-                    onOpenFullApp = {
-                        overlayController.openFullApp { dismissAndFinish() }
+                    onOpenFullApp = { sessionId, draftText ->
+                        overlayController.openFullApp(
+                            sessionId = sessionId,
+                            draftText = draftText
+                        ) { dismissAndFinish() }
                     },
                     onOpenAssistantSettings = {
                         overlayController.openAssistantSettings { dismissAndFinish() }

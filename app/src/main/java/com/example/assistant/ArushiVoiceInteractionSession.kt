@@ -91,8 +91,11 @@ class ArushiVoiceInteractionSession(context: Context) : VoiceInteractionSession(
                             runCatching { context.startActivity(settingsIntent) }
                             dismissSmoothly()
                         },
-                        onOpenFullApp = {
-                            overlayController.openFullApp { dismissSmoothly() }
+                        onOpenFullApp = { sessionId, draftText ->
+                            overlayController.openFullApp(
+                                sessionId = sessionId,
+                                draftText = draftText
+                            ) { dismissSmoothly() }
                         },
                         onOpenAssistantSettings = {
                             overlayController.openAssistantSettings { dismissSmoothly() }

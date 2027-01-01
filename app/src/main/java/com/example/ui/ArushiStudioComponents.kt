@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -370,6 +371,7 @@ private fun ArushiCompactStatusBadge(
         !hasCredentials -> AmberConnecting to "Key Needed"
         assistantState == AssistantState.LISTENING -> EmeraldOnline to "Listening"
         assistantState == AssistantState.SPEAKING -> LavenderGlow to "Speaking"
+        assistantState == AssistantState.STANDBY -> AmberConnecting to "Standby"
         assistantState == AssistantState.CONNECTING -> AmberConnecting to "Connecting"
         assistantState == AssistantState.ERROR -> CrimsonError to "Error"
         else -> EmeraldOnline to "Online"
@@ -409,7 +411,8 @@ fun ArushiStatusPill(
     val (dotColor, title, sub) = when {
         !hasCredentials -> Triple(AmberConnecting, "Setup Required", "Add Gemini API key")
         assistantState == AssistantState.LISTENING -> Triple(EmeraldOnline, "Online", "Listening to you…")
-        assistantState == AssistantState.SPEAKING -> Triple(LavenderGlow, "Online", "Speaking aloud…")
+        assistantState == AssistantState.SPEAKING -> Triple(LavenderGlow, "Speaking", "Tap voice or avatar to stop")
+        assistantState == AssistantState.STANDBY -> Triple(AmberConnecting, "Standby", "Paused • Tap to resume")
         assistantState == AssistantState.CONNECTING -> Triple(AmberConnecting, "Connecting", "Waking Arushi…")
         assistantState == AssistantState.ERROR -> Triple(CrimsonError, "Issue", "Tap for audio logs")
         else -> Triple(EmeraldOnline, "Online", "Ready to assist…")
@@ -636,11 +639,13 @@ fun ArushiCommandBar(
 ) {
     val isLive = assistantState == AssistantState.CONNECTING ||
         assistantState == AssistantState.LISTENING ||
-        assistantState == AssistantState.SPEAKING
+        assistantState == AssistantState.SPEAKING ||
+        assistantState == AssistantState.STANDBY
 
     val voiceBorderColor = when {
         assistantState == AssistantState.LISTENING -> EmeraldOnline
         assistantState == AssistantState.SPEAKING -> LavenderGlow
+        assistantState == AssistantState.STANDBY -> AmberConnecting
         assistantState == AssistantState.CONNECTING -> AmberConnecting
         else -> NeonViolet
     }
@@ -852,38 +857,43 @@ fun ArushiCommandBar(
                 border = BorderStroke(1.3.dp, voiceBorderColor),
                 modifier = Modifier
                     .height(54.dp)
-                    .width(96.dp)
+                    .widthIn(min = 104.dp, max = 160.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .clickable(onClick = onVoiceToggleClick)
                     .minimumInteractiveComponentSize()
                     .testTag("mic_power_button")
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.padding(horizontal = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = if (isLive) {
-                            stringResource(R.string.mic_button_stop)
-                        } else {
-                            stringResource(R.string.mic_button_start)
+                        contentDescription = when (assistantState) {
+                            AssistantState.LISTENING -> stringResource(R.string.mic_button_listening)
+                            AssistantState.SPEAKING -> stringResource(R.string.mic_button_speaking_stop)
+                            AssistantState.STANDBY -> stringResource(R.string.mic_button_standby)
+                            else -> stringResource(R.string.mic_button_start)
                         },
                         tint = if (isLive) voiceBorderColor else LavenderGlow,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = when {
                             !hasCredentials -> "Add Key"
                             !hasMicPermission -> "Allow Mic"
-                            isLive -> stringResource(R.string.mic_button_stop)
+                            assistantState == AssistantState.CONNECTING -> "Connecting…"
+                            assistantState == AssistantState.LISTENING -> stringResource(R.string.mic_button_listening)
+                            assistantState == AssistantState.SPEAKING -> stringResource(R.string.mic_button_speaking_stop)
+                            assistantState == AssistantState.STANDBY -> stringResource(R.string.mic_button_standby)
                             else -> stringResource(R.string.mic_button_start)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = TextPrimary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

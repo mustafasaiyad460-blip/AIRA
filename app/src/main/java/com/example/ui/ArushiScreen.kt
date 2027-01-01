@@ -23,14 +23,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +55,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +68,7 @@ import androidx.compose.ui.graphics.Brush
 import com.example.assistant.ArushiVoiceInteractionService
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -132,6 +139,10 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val voiceGateState by viewModel.voiceGateState.collectAsStateWithLifecycle()
     val customization by viewModel.customization.collectAsStateWithLifecycle()
     val lastLatencyMs by viewModel.lastLatencyMs.collectAsStateWithLifecycle()
+    val wardrobeState by viewModel.wardrobeState.collectAsStateWithLifecycle()
+    val isGeneratingAvatar by viewModel.isGeneratingAvatar.collectAsStateWithLifecycle()
+    val avatarGenerationNotice by viewModel.avatarGenerationNotice.collectAsStateWithLifecycle()
+    val pendingHandoff by viewModel.pendingHandoff.collectAsStateWithLifecycle()
 
     val hasCredentials = savedApiKey.isNotBlank() || viewModel.hasFirebaseConfig
     val needsApiKeyCard = isApiKeyLoaded && !hasCredentials
@@ -140,6 +151,20 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     var selectedTab by remember { mutableStateOf(ArushiTab.HOME) }
     var messageInput by remember { mutableStateOf("") }
     var voiceBannerDismissed by remember { mutableStateOf(false) }
+
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
+    LaunchedEffect(pendingHandoff?.token) {
+        val handoff = pendingHandoff ?: return@LaunchedEffect
+        if (handoff.openChat) {
+            selectedTab = ArushiTab.CHAT
+        }
+        if (!handoff.draftText.isNullOrBlank()) {
+            messageInput = handoff.draftText
+        }
+        viewModel.consumePendingHandoff()
+    }
 
     val showVoiceSetupBanner = voiceProfile == null &&
         hasCredentials &&
@@ -317,8 +342,9 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(horizontal = 14.dp)
+                .padding(top = 8.dp)
         ) {
             val isWideLayout = maxWidth >= 700.dp
 
@@ -403,6 +429,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 micLevel = micLevel,
                                                 speakerLevel = speakerLevel,
                                                 customization = customization,
+                                                isGeneratingAvatar = isGeneratingAvatar,
                                                 isCameraActive = isCameraActive,
                                                 isFrontCamera = isFrontCamera,
                                                 transcript = transcript,
@@ -413,6 +440,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 onSelectEmotion = { viewModel.setEmotionPreview(it) },
                                                 onOpenAvatarStudio = { showAvatarStudioSheet = true },
                                                 onOpenVoiceId = { showVoiceIdSheet = true },
+                                                onPortraitTap = { viewModel.interruptIfSpeakingOrStandby() },
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             Box(
@@ -463,6 +491,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 speakerLevel = speakerLevel,
                                                 isCameraActive = isCameraActive,
                                                 isFrontCamera = isFrontCamera,
+                                                isGeneratingAvatar = isGeneratingAvatar,
                                                 transcript = transcript,
                                                 conversationHistory = conversationHistory,
                                                 memoryFacts = memoryFacts,
@@ -511,7 +540,10 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                             attachment = currentAttachment,
                             isProcessingAttachment = isProcessingAttachment,
                             onExplainAttachment = onExplainAttachmentClick,
-                            onClearAttachment = { viewModel.clearCurrentAttachment() }
+                            onClearAttachment = { viewModel.clearCurrentAttachment() },
+                            modifier = Modifier
+                                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                                .padding(bottom = if (isImeVisible) 6.dp else 10.dp)
                         )
                     }
                 }
@@ -556,6 +588,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                         micLevel = micLevel,
                                         speakerLevel = speakerLevel,
                                         customization = customization,
+                                        isGeneratingAvatar = isGeneratingAvatar,
                                         isCameraActive = isCameraActive,
                                         isFrontCamera = isFrontCamera,
                                         transcript = transcript,
@@ -566,6 +599,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                         onSelectEmotion = { viewModel.setEmotionPreview(it) },
                                         onOpenAvatarStudio = { showAvatarStudioSheet = true },
                                         onOpenVoiceId = { showVoiceIdSheet = true },
+                                        onPortraitTap = { viewModel.interruptIfSpeakingOrStandby() },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(1.12f)
@@ -609,6 +643,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                             speakerLevel = speakerLevel,
                                             isCameraActive = isCameraActive,
                                             isFrontCamera = isFrontCamera,
+                                            isGeneratingAvatar = isGeneratingAvatar,
                                             transcript = transcript,
                                             conversationHistory = conversationHistory,
                                             memoryFacts = memoryFacts,
@@ -657,7 +692,10 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                         attachment = currentAttachment,
                         isProcessingAttachment = isProcessingAttachment,
                         onExplainAttachment = onExplainAttachmentClick,
-                        onClearAttachment = { viewModel.clearCurrentAttachment() }
+                        onClearAttachment = { viewModel.clearCurrentAttachment() },
+                        modifier = Modifier
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                            .padding(bottom = if (isImeVisible) 6.dp else 10.dp)
                     )
                 }
             }
@@ -779,6 +817,13 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
             AvatarStudioSheet(
                 customization = customization,
                 currentEmotion = emotion,
+                wardrobeState = wardrobeState,
+                isGeneratingAvatar = isGeneratingAvatar,
+                avatarNotice = avatarGenerationNotice,
+                onGenerateAvatarLook = { viewModel.generateAvatarFromPrompt(it) },
+                onSelectWardrobeLook = { viewModel.selectWardrobeLook(it) },
+                onDeleteWardrobeLook = { viewModel.deleteWardrobeLook(it) },
+                onResetDefaultLook = { viewModel.selectDefaultAvatarLook() },
                 onSelectBuiltInAvatar = { viewModel.selectBuiltInAvatar(it) },
                 onPickCustomAvatarPhoto = {
                     customAvatarPickerLauncher.launch(
@@ -819,6 +864,7 @@ private fun ArushiHeroStage(
     micLevel: Float,
     speakerLevel: Float,
     customization: CompanionCustomizationPrefs,
+    isGeneratingAvatar: Boolean = false,
     isCameraActive: Boolean,
     isFrontCamera: Boolean,
     transcript: LiveTranscriptSnapshot,
@@ -829,6 +875,7 @@ private fun ArushiHeroStage(
     onSelectEmotion: (ArushiEmotion) -> Unit,
     onOpenAvatarStudio: () -> Unit,
     onOpenVoiceId: () -> Unit,
+    onPortraitTap: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -870,7 +917,14 @@ private fun ArushiHeroStage(
                 micLevel = micLevel,
                 speakerLevel = speakerLevel,
                 customization = customization,
-                modifier = Modifier.fillMaxSize()
+                isGeneratingAvatar = isGeneratingAvatar,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        enabled = assistantState == AssistantState.SPEAKING || assistantState == AssistantState.STANDBY,
+                        onClick = onPortraitTap
+                    )
+                    .testTag("hero_avatar_tap_interrupt")
             )
 
             Surface(
@@ -1067,6 +1121,7 @@ private fun ArushiSecondaryTabContent(
     speakerLevel: Float,
     isCameraActive: Boolean,
     isFrontCamera: Boolean,
+    isGeneratingAvatar: Boolean = false,
     transcript: LiveTranscriptSnapshot,
     conversationHistory: List<com.example.data.memory.ConversationMessageEntity>,
     memoryFacts: List<com.example.data.memory.MemoryFactEntity>,
@@ -1123,6 +1178,7 @@ private fun ArushiSecondaryTabContent(
             customization = customization,
             isCameraActive = isCameraActive,
             isFrontCamera = isFrontCamera,
+            isGeneratingAvatar = isGeneratingAvatar,
             voiceProfile = voiceProfile,
             onToggleCamera = onToggleCamera,
             onFlipCamera = { viewModel.flipCamera() },
@@ -1175,6 +1231,7 @@ private fun ArushiBackdropGlow(
         emotion == ArushiEmotion.ANGRY -> RoseGlow
         assistantState == AssistantState.LISTENING -> EmeraldOnline
         assistantState == AssistantState.SPEAKING -> LavenderGlow
+        assistantState == AssistantState.STANDBY -> AmberConnecting.copy(alpha = 0.72f)
         assistantState == AssistantState.CONNECTING -> AmberConnecting
         else -> ElectricViolet
     }
