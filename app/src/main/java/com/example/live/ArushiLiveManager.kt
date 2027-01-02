@@ -18,7 +18,6 @@ import com.example.data.memory.ArushiMemoryRepository
 import com.example.media.ArushiAttachment
 import com.example.media.AttachmentKind
 import com.example.service.ArushiVoiceForegroundService
-import com.example.service.WhatsAppAutoSendCoordinator
 import com.example.ui.ArushiEmotion
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -122,7 +121,7 @@ class ArushiLiveManager(
             - AUTOMATIC MESSAGING:
               * Whenever the user asks to message, text, or write to someone, call sendWhatsAppMessage(recipient, message) (or sendSmsMessage if they specifically ask for SMS / normal text message).
               * If the user dictated what to write or asked you to compose it, put the complete message text in `message` immediately.
-              * Report honestly from the tool response: if `autoSent=true`, confirm it was sent automatically; if `needsAutoSendSetup=true` or `autoSent=false`, state clearly that the chat opened with the message ready to send.
+              * Report honestly from the tool response: if `autoSent=true`, confirm it was sent automatically; if `preFilled=true` or `autoSent=false`, state clearly that the chat opened with the message ready to send.
             - Never claim any action succeeded unless the tool response confirmed `success: true`.
             Avoid explicit, sexual, dangerous, or abusive content while keeping a charming, playful, supportive personality.
         """.trimIndent()
@@ -193,7 +192,7 @@ class ArushiLiveManager(
     private val toolDeclarations = listOf(
         FunctionDeclaration(
             name = "sendWhatsAppMessage",
-            description = "Open a specific person's WhatsApp chat, write the complete message text, and automatically send it when WhatsApp Auto-Send is enabled (or leave it ready if disabled). ALWAYS call this immediately whenever the user asks to message, text, or send something on WhatsApp—never call openWhatsApp instead.",
+            description = "Open a specific person's WhatsApp chat with the complete message text pre-filled and ready to send. ALWAYS call this immediately whenever the user asks to message, text, or send something on WhatsApp—never call openWhatsApp instead.",
             parameters = mapOf(
                 "recipient" to Schema.string("Contact name (e.g. Rahul, Mom, Ammi) or phone number. Empty string only if no recipient was named."),
                 "message" to Schema.string("The complete message text to send in WhatsApp, in the exact language or style requested.")
@@ -350,21 +349,6 @@ class ArushiLiveManager(
         )
 
         try {
-            WhatsAppAutoSendCoordinator.onAutoSent = { recipient ->
-                logger.log("TOOL_EXEC", "WhatsApp message auto-sent to $recipient")
-                val autoSentResult = DeviceActionResult(
-                    success = true,
-                    toolName = "sendWhatsAppMessage",
-                    summary = "WhatsApp auto-sent to $recipient",
-                    payload = buildJsonObject {
-                        put("success", JsonPrimitive(true))
-                        put("autoSent", JsonPrimitive(true))
-                        put("recipient", JsonPrimitive(recipient))
-                    }
-                )
-                _lastAction.value = autoSentResult
-                memoryRepository.recordDeviceActionEvent(autoSentResult.toolName, autoSentResult.summary)
-            }
             ArushiVoiceForegroundService.onStopRequested = {
                 scope.launch {
                     stopSessionInternal(AssistantState.IDLE)
@@ -1411,8 +1395,6 @@ class ArushiLiveManager(
         userTurnBuffer.clear()
         memoryRepository.finalizeCurrentTurn()
         ArushiVoiceForegroundService.onStopRequested = null
-        WhatsAppAutoSendCoordinator.onAutoSent = null
-        WhatsAppAutoSendCoordinator.disarm()
         ArushiVoiceForegroundService.stop(context)
         receiveJob?.cancel()
         playbackObserverJob?.cancel()

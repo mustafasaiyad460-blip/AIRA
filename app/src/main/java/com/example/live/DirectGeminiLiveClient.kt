@@ -581,7 +581,7 @@ class DirectGeminiLiveClient(
             add(
                 decl(
                     name = "sendWhatsAppMessage",
-                    description = "Open a specific person's WhatsApp chat, write the complete message text, and automatically send it when WhatsApp Auto-Send is enabled (or leave it ready if disabled). ALWAYS call this immediately whenever the user asks to message, text, or send something on WhatsApp—never call openWhatsApp instead.",
+                    description = "Open a specific person's WhatsApp chat with the complete message text pre-filled and ready to send. ALWAYS call this immediately whenever the user asks to message, text, or send something on WhatsApp—never call openWhatsApp instead.",
                     params = mapOf(
                         "recipient" to "Contact name (e.g. Rahul, Mom, Ammi) or phone number. Leave empty only if the user didn't name a recipient.",
                         "message" to "The complete message text to send in WhatsApp, in the exact language or style the user requested."

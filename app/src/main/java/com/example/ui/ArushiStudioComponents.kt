@@ -912,8 +912,6 @@ fun ArushiAlertBannerStrip(
     needsCallPrompt: Boolean,
     hasSmsPermission: Boolean,
     needsSmsPrompt: Boolean,
-    isWhatsAppAutoSendEnabled: Boolean,
-    needsWhatsAppAutoSendPrompt: Boolean,
     isBackgroundRestricted: Boolean,
     showVoiceSetupBanner: Boolean,
     errorMessage: String?,
@@ -928,9 +926,7 @@ fun ArushiAlertBannerStrip(
     onRequestCall: () -> Unit,
     onDismissCall: () -> Unit,
     onRequestSms: () -> Unit,
-    onDismissSms: () -> Unit,
-    onOpenAccessibility: () -> Unit,
-    onDismissWhatsAppAutoSend: () -> Unit
+    onDismissSms: () -> Unit
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1011,23 +1007,6 @@ fun ArushiAlertBannerStrip(
                 secondaryLabel = "Open App",
                 onSecondary = onDismissSms,
                 testTag = "grant_sms_button"
-            )
-        }
-
-        AnimatedVisibility(
-            visible = needsWhatsAppAutoSendPrompt && !isWhatsAppAutoSendEnabled,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            AlertCardRow(
-                icon = Icons.Rounded.AutoAwesome,
-                accent = LavenderGlow,
-                text = stringResource(R.string.whatsapp_autosend_rationale),
-                ctaLabel = stringResource(R.string.enable_whatsapp_autosend_btn),
-                onCta = onOpenAccessibility,
-                secondaryLabel = "Later",
-                onSecondary = onDismissWhatsAppAutoSend,
-                testTag = "enable_whatsapp_autosend_button"
             )
         }
 

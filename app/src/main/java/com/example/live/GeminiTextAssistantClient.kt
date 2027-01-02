@@ -195,7 +195,7 @@ class GeminiTextAssistantClient(
             add(
                 decl(
                     name = "sendWhatsAppMessage",
-                    description = "Open a specific person's WhatsApp chat, write the message text, and auto-send when enabled.",
+                    description = "Open a specific person's WhatsApp chat with the message text pre-filled and ready to send.",
                     params = mapOf(
                         "recipient" to "Contact name or phone number.",
                         "message" to "Complete message text."

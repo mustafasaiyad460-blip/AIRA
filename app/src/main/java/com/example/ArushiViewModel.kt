@@ -88,9 +88,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val _needsSmsPrompt = MutableStateFlow(false)
     val needsSmsPrompt: StateFlow<Boolean> = _needsSmsPrompt.asStateFlow()
 
-    private val _needsWhatsAppAutoSendPrompt = MutableStateFlow(false)
-    val needsWhatsAppAutoSendPrompt: StateFlow<Boolean> = _needsWhatsAppAutoSendPrompt.asStateFlow()
-
     private val deviceActions = AndroidDeviceActions(
         context = application,
         logger = logger,
@@ -102,9 +99,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         },
         onRequestSmsPermission = {
             _needsSmsPrompt.value = true
-        },
-        onNeedsWhatsAppAutoSendSetup = {
-            _needsWhatsAppAutoSendPrompt.value = true
         }
     )
 
@@ -611,9 +605,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val _hasSmsPermission = MutableStateFlow(deviceActions.hasSendSmsPermission())
     val hasSmsPermission: StateFlow<Boolean> = _hasSmsPermission.asStateFlow()
 
-    private val _isWhatsAppAutoSendEnabled = MutableStateFlow(deviceActions.isWhatsAppAutoSendEnabled())
-    val isWhatsAppAutoSendEnabled: StateFlow<Boolean> = _isWhatsAppAutoSendEnabled.asStateFlow()
-
     private val _isBackgroundRestricted = MutableStateFlow(checkBackgroundRestricted())
     val isBackgroundRestricted: StateFlow<Boolean> = _isBackgroundRestricted.asStateFlow()
 
@@ -655,11 +646,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         if (smsNow) {
             _needsSmsPrompt.value = false
             liveManager.resumePendingSmsAction(true)
-        }
-        val waAutoSendNow = deviceActions.isWhatsAppAutoSendEnabled()
-        _isWhatsAppAutoSendEnabled.value = waAutoSendNow
-        if (waAutoSendNow) {
-            _needsWhatsAppAutoSendPrompt.value = false
         }
         _isBackgroundRestricted.value = checkBackgroundRestricted()
         audioEngine.refreshAudioDevices(emitToastOnChange = false)
@@ -748,10 +734,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     fun dismissSmsPrompt() {
         _needsSmsPrompt.value = false
         liveManager.resumePendingSmsAction(false)
-    }
-
-    fun dismissWhatsAppAutoSendPrompt() {
-        _needsWhatsAppAutoSendPrompt.value = false
     }
 
     fun toggleCamera() {

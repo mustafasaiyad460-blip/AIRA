@@ -15,7 +15,6 @@ import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.example.audio.PipelineLogger
-import com.example.service.WhatsAppAutoSendCoordinator
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -28,8 +27,7 @@ data class DeviceActionResult(
     val payload: JsonObject,
     val needsContactsPermission: Boolean = false,
     val needsCallPermission: Boolean = false,
-    val needsSmsPermission: Boolean = false,
-    val needsWhatsAppAutoSendSetup: Boolean = false
+    val needsSmsPermission: Boolean = false
 )
 
 data class ContactMatch(
@@ -59,8 +57,7 @@ class AndroidDeviceActions(
     private val logger: PipelineLogger,
     private val onRequestContactsPermission: () -> Unit,
     private val onRequestCallPermission: () -> Unit = {},
-    private val onRequestSmsPermission: () -> Unit = {},
-    private val onNeedsWhatsAppAutoSendSetup: () -> Unit = {}
+    private val onRequestSmsPermission: () -> Unit = {}
 ) {
     private val allowedApps: Map<String, List<String>> = mapOf(
         "whatsapp" to listOf("com.whatsapp", "com.whatsapp.w4b"),
@@ -220,8 +217,6 @@ class AndroidDeviceActions(
             Manifest.permission.SEND_SMS
         ) == PackageManager.PERMISSION_GRANTED
     }
-
-    fun isWhatsAppAutoSendEnabled(): Boolean = WhatsAppAutoSendCoordinator.isServiceEnabled(context)
 
     fun resumePendingContactAction(): DeviceActionResult? {
         val pending = pendingContactAction ?: return null
@@ -597,13 +592,6 @@ class AndroidDeviceActions(
     ): DeviceActionResult {
         val pkg = findInstalledWhatsAppPackage()
         val encodedText = Uri.encode(messageText)
-        val autoSendEnabled = isWhatsAppAutoSendEnabled()
-        if (autoSendEnabled) {
-            WhatsAppAutoSendCoordinator.arm(displayRecipient, messageText)
-        } else {
-            WhatsAppAutoSendCoordinator.disarm()
-            onNeedsWhatsAppAutoSendSetup()
-        }
 
         val candidates = buildList {
             if (pkg != null) {
@@ -640,24 +628,18 @@ class AndroidDeviceActions(
             try {
                 if (intent.resolveActivity(context.packageManager) != null) {
                     context.startActivity(intent)
-                    val msg = if (autoSendEnabled) {
-                        "Opened $displayRecipient's WhatsApp chat and sending \"$messageText\" automatically."
-                    } else {
-                        "Opened $displayRecipient's WhatsApp chat with \"$messageText\" written. To send automatically without tapping Send, enable Arushi Auto-Send on the prompt card."
-                    }
-                    logger.log("TOOL_EXEC", "WhatsApp chat opened for $displayRecipient (autoSend=$autoSendEnabled)")
+                    val msg = "Opened $displayRecipient's WhatsApp chat with \"$messageText\" ready to send."
+                    logger.log("TOOL_EXEC", "WhatsApp chat opened for $displayRecipient")
                     return DeviceActionResult(
                         success = true,
                         toolName = "sendWhatsAppMessage",
-                        summary = if (autoSendEnabled) "Auto-sending to $displayRecipient" else "$displayRecipient: $messageText",
-                        needsWhatsAppAutoSendSetup = !autoSendEnabled,
+                        summary = "$displayRecipient: $messageText",
                         payload = buildJsonObject {
                             put("success", JsonPrimitive(true))
                             put("recipient", JsonPrimitive(displayRecipient))
                             put("phoneNumber", JsonPrimitive(waDigits))
                             put("messageText", JsonPrimitive(messageText))
-                            put("autoSending", JsonPrimitive(autoSendEnabled))
-                            put("needsAutoSendSetup", JsonPrimitive(!autoSendEnabled))
+                            put("preFilled", JsonPrimitive(true))
                             put("message", JsonPrimitive(msg))
                         }
                     )
@@ -667,7 +649,6 @@ class AndroidDeviceActions(
             }
         }
 
-        WhatsAppAutoSendCoordinator.disarm()
         val msg = "WhatsApp is not installed or could not open the chat with $displayRecipient."
         logger.log("TOOL_EXEC", msg, isError = true)
         return DeviceActionResult(

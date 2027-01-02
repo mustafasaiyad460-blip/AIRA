@@ -116,8 +116,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
     val needsCallPrompt by viewModel.needsCallPrompt.collectAsStateWithLifecycle()
     val hasSmsPermission by viewModel.hasSmsPermission.collectAsStateWithLifecycle()
     val needsSmsPrompt by viewModel.needsSmsPrompt.collectAsStateWithLifecycle()
-    val isWhatsAppAutoSendEnabled by viewModel.isWhatsAppAutoSendEnabled.collectAsStateWithLifecycle()
-    val needsWhatsAppAutoSendPrompt by viewModel.needsWhatsAppAutoSendPrompt.collectAsStateWithLifecycle()
     val isBackgroundRestricted by viewModel.isBackgroundRestricted.collectAsStateWithLifecycle()
     val logs by viewModel.pipelineLogs.collectAsStateWithLifecycle()
     val savedApiKey by viewModel.savedApiKey.collectAsStateWithLifecycle()
@@ -271,13 +269,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
         context.startActivity(intent)
     }
 
-    val openAccessibilitySettings: () -> Unit = {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    }
-
     val openAssistantSettings: () -> Unit = {
         ArushiVoiceInteractionService.openAssistantSettings(context)
     }
@@ -359,8 +350,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                     needsCallPrompt = needsCallPrompt,
                     hasSmsPermission = hasSmsPermission,
                     needsSmsPrompt = needsSmsPrompt,
-                    isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
-                    needsWhatsAppAutoSendPrompt = needsWhatsAppAutoSendPrompt,
                     isBackgroundRestricted = isBackgroundRestricted,
                     showVoiceSetupBanner = showVoiceSetupBanner,
                     errorMessage = errorMessage,
@@ -375,9 +364,7 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                     onRequestCall = { callPermissionLauncher.launch(Manifest.permission.CALL_PHONE) },
                     onDismissCall = { viewModel.dismissCallPrompt() },
                     onRequestSms = { smsPermissionLauncher.launch(Manifest.permission.SEND_SMS) },
-                    onDismissSms = { viewModel.dismissSmsPrompt() },
-                    onOpenAccessibility = openAccessibilitySettings,
-                    onDismissWhatsAppAutoSend = { viewModel.dismissWhatsAppAutoSendPrompt() }
+                    onDismissSms = { viewModel.dismissSmsPrompt() }
                 )
             }
 
@@ -505,7 +492,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 hasContactsPermission = hasContactsPermission,
                                                 hasCallPermission = hasCallPermission,
                                                 hasSmsPermission = hasSmsPermission,
-                                                isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
                                                 isBackgroundRestricted = isBackgroundRestricted,
                                                 isDefaultAssistant = isDefaultAssistant,
                                                 onOpenHistory = { showHistorySheet = true },
@@ -518,7 +504,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                                 onRequestContacts = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
                                                 onRequestCall = { callPermissionLauncher.launch(Manifest.permission.CALL_PHONE) },
                                                 onRequestSms = { smsPermissionLauncher.launch(Manifest.permission.SEND_SMS) },
-                                                onOpenAccessibility = openAccessibilitySettings,
                                                 onOpenAppSettings = openAppSettings
                                             )
                                         }
@@ -657,7 +642,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                             hasContactsPermission = hasContactsPermission,
                                             hasCallPermission = hasCallPermission,
                                             hasSmsPermission = hasSmsPermission,
-                                            isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
                                             isBackgroundRestricted = isBackgroundRestricted,
                                             isDefaultAssistant = isDefaultAssistant,
                                             onOpenHistory = { showHistorySheet = true },
@@ -670,7 +654,6 @@ fun ArushiScreen(viewModel: ArushiViewModel) {
                                             onRequestContacts = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
                                             onRequestCall = { callPermissionLauncher.launch(Manifest.permission.CALL_PHONE) },
                                             onRequestSms = { smsPermissionLauncher.launch(Manifest.permission.SEND_SMS) },
-                                            onOpenAccessibility = openAccessibilitySettings,
                                             onOpenAppSettings = openAppSettings
                                         )
                                     }
@@ -1135,7 +1118,6 @@ private fun ArushiSecondaryTabContent(
     hasContactsPermission: Boolean,
     hasCallPermission: Boolean,
     hasSmsPermission: Boolean,
-    isWhatsAppAutoSendEnabled: Boolean,
     isBackgroundRestricted: Boolean,
     isDefaultAssistant: Boolean,
     onOpenHistory: () -> Unit,
@@ -1148,7 +1130,6 @@ private fun ArushiSecondaryTabContent(
     onRequestContacts: () -> Unit,
     onRequestCall: () -> Unit,
     onRequestSms: () -> Unit,
-    onOpenAccessibility: () -> Unit,
     onOpenAppSettings: () -> Unit
 ) {
     when (tab) {
@@ -1198,7 +1179,6 @@ private fun ArushiSecondaryTabContent(
             hasContactsPermission = hasContactsPermission,
             hasCallPermission = hasCallPermission,
             hasSmsPermission = hasSmsPermission,
-            isWhatsAppAutoSendEnabled = isWhatsAppAutoSendEnabled,
             isBackgroundRestricted = isBackgroundRestricted,
             isDefaultAssistant = isDefaultAssistant,
             onOpenApiConfig = { viewModel.openApiKeyDialog() },
@@ -1210,7 +1190,6 @@ private fun ArushiSecondaryTabContent(
             onRequestContacts = onRequestContacts,
             onRequestCall = onRequestCall,
             onRequestSms = onRequestSms,
-            onOpenAccessibility = onOpenAccessibility,
             onOpenAppSettings = onOpenAppSettings,
             onTestSpeaker = { viewModel.testSpeaker440Hz() },
             onOpenLogs = onOpenDiagnostics

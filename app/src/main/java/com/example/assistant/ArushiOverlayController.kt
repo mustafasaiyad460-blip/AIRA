@@ -67,9 +67,6 @@ class ArushiOverlayController(
         },
         onRequestSmsPermission = {
             _overlayNotice.value = "Open Arushi to allow SMS permission."
-        },
-        onNeedsWhatsAppAutoSendSetup = {
-            _overlayNotice.value = "Enable WhatsApp Auto-Send inside Arushi settings."
         }
     )
 

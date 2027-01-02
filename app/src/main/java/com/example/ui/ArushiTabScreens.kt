@@ -721,7 +721,6 @@ fun ArushiSettingsTabView(
     hasContactsPermission: Boolean,
     hasCallPermission: Boolean,
     hasSmsPermission: Boolean,
-    isWhatsAppAutoSendEnabled: Boolean,
     isBackgroundRestricted: Boolean,
     isDefaultAssistant: Boolean,
     onOpenApiConfig: () -> Unit,
@@ -733,7 +732,6 @@ fun ArushiSettingsTabView(
     onRequestContacts: () -> Unit,
     onRequestCall: () -> Unit,
     onRequestSms: () -> Unit,
-    onOpenAccessibility: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onTestSpeaker: () -> Unit,
     onOpenLogs: () -> Unit,
@@ -860,15 +858,6 @@ fun ArushiSettingsTabView(
             actionLabel = if (hasSmsPermission) "Ready" else "Allow",
             isHealthy = hasSmsPermission,
             onClick = onRequestSms
-        )
-
-        SettingsActionCard(
-            icon = Icons.Rounded.AutoAwesome,
-            title = "WhatsApp Auto-Send Accessibility",
-            subtitle = if (isWhatsAppAutoSendEnabled) "Enabled — taps Send automatically" else "Enable in Android Accessibility",
-            actionLabel = if (isWhatsAppAutoSendEnabled) "Active" else "Enable",
-            isHealthy = isWhatsAppAutoSendEnabled,
-            onClick = onOpenAccessibility
         )
 
         SettingsActionCard(
